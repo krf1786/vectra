@@ -42,13 +42,20 @@
       }
       var cond = checks.length ? checks.join(" && ") : "true";
 
+      // The manifest's <ScriptPath> makes CEP auto-load host.jsx into the
+      // ExtendScript engine on panel open, so the functions are usually already
+      // defined. Trust that first; only fall back to $.evalFile (with a path
+      // that can be finicky to resolve) when they're missing.
       var loader =
         'try {' +
-        '  var __f = new File("' + esc(jsxPath) + '");' +
-        '  if (!__f.exists) { "NO_FILE:" + __f.fsName; }' +
+        '  if (' + cond + ') { "LOADED"; }' +
         '  else {' +
-        '    $.evalFile(__f);' +
-        '    (' + cond + ') ? "LOADED" : "NO_FUNC";' +
+        '    var __f = new File("' + esc(jsxPath) + '");' +
+        '    if (!__f.exists) { "NO_FILE:" + __f.fsName; }' +
+        '    else {' +
+        '      $.evalFile(__f);' +
+        '      (' + cond + ') ? "LOADED" : "NO_FUNC";' +
+        '    }' +
         '  }' +
         '} catch (e) { "LOAD_ERR:" + e.toString(); }';
 
