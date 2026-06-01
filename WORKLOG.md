@@ -4,6 +4,16 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.11–0.12 nesting: quantity, single-material, visual
+
+- v0.11.0: Quantity field (repeats each part N times). Rewrote packBin to a
+  single-pass largest-first MaxRects (O(n*free)) so big qtys stay fast.
+- v0.11.1: single-material total (dropped per-material grouping per request).
+- v0.12.0: visual layout. packBin keeps placement coords; nestParts returns
+  layouts[] (capped 24 sheets); renderNesting draws each sheet as a scaled SVG
+  (viewBox in inches) with parts as rects inset by the gap. Bridge/host load
+  fixes from earlier today (v0.10.2–0.10.5) also in this range.
+
 ## 2026-06-01 — v0.10.0 nesting / stock-sheet estimate
 
 New Nesting section: stock W/H, gap, and allow-rotation inputs + "Calculate

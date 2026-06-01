@@ -321,6 +321,41 @@ input {
   color: var(--muted);
 }
 
+.nest-vis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.nest-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.nest-sheet-label {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.nest-svg {
+  display: block;
+  border-radius: var(--radius);
+}
+
+.nest-sheet {
+  fill: var(--field);
+  stroke: var(--border);
+  stroke-width: 0.2;
+}
+
+.nest-part {
+  fill: rgba(38, 128, 235, 0.35);
+  stroke: var(--accent);
+  stroke-width: 0.15;
+}
+
 .check-field {
   display: flex;
   align-items: center;

@@ -459,7 +459,7 @@
       if (bestF < 0) { remaining.push(p); continue; }
       var sel = free[bestF];
       var node = { x: sel.x, y: sel.y, w: brot ? p.h : p.w, h: brot ? p.w : p.h };
-      placed.push(p);
+      placed.push(node);
       var nf = [];
       for (f = 0; f < free.length; f += 1) {
         var sp = nestSplit(free[f], node);
@@ -483,14 +483,50 @@
     pool.sort(function (a, b) { return (b.w * b.h) - (a.w * a.h); });
     var sheets = 0;
     var guard = 0;
+    var layouts = [];
+    var LAYOUT_CAP = 24; // collect placements for at most this many sheets (drawing)
     while (pool.length && guard < 100000) {
       guard += 1;
       var r = packBin(pool, W, H, rot);
       if (r.placed.length === 0) { break; }
       sheets += 1;
+      if (layouts.length < LAYOUT_CAP) { layouts.push(r.placed); }
       pool = r.remaining;
     }
-    return { sheets: sheets, oversized: oversized };
+    return { sheets: sheets, oversized: oversized, layouts: layouts };
+  }
+
+  // Build a scaled SVG diagram of one stock sheet's packed parts.
+  function nestingSvg(placements, W, H, gap, scale) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "nest-svg");
+    svg.setAttribute("width", String(Math.round(W * scale)));
+    svg.setAttribute("height", String(Math.round(H * scale)));
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+
+    var bg = document.createElementNS(ns, "rect");
+    bg.setAttribute("x", "0");
+    bg.setAttribute("y", "0");
+    bg.setAttribute("width", String(W));
+    bg.setAttribute("height", String(H));
+    bg.setAttribute("class", "nest-sheet");
+    svg.appendChild(bg);
+
+    var i;
+    for (i = 0; i < placements.length; i += 1) {
+      var p = placements[i];
+      var rw = Math.max(0, p.w - gap);
+      var rh = Math.max(0, p.h - gap);
+      var r = document.createElementNS(ns, "rect");
+      r.setAttribute("x", String(p.x));
+      r.setAttribute("y", String(p.y));
+      r.setAttribute("width", String(rw));
+      r.setAttribute("height", String(rh));
+      r.setAttribute("class", "nest-part");
+      svg.appendChild(r);
+    }
+    return svg;
   }
 
   function handleNesting() {
@@ -548,6 +584,31 @@
       (rot ? ", rotation on" : "") +
       (res.oversized ? (" — " + res.oversized + " part(s) too big for stock") : "");
     body.appendChild(note);
+
+    // Visual layouts. Scale so the sheet width fills ~the panel width.
+    if (res.layouts && res.layouts.length) {
+      var scale = 260 / W;
+      var vis = document.createElement("div");
+      vis.className = "nest-vis";
+      var k;
+      for (k = 0; k < res.layouts.length; k += 1) {
+        var cell = document.createElement("div");
+        cell.className = "nest-cell";
+        var lbl = document.createElement("div");
+        lbl.className = "nest-sheet-label";
+        lbl.textContent = "Sheet " + (k + 1);
+        cell.appendChild(lbl);
+        cell.appendChild(nestingSvg(res.layouts[k], W, H, gap, scale));
+        vis.appendChild(cell);
+      }
+      body.appendChild(vis);
+      if (res.sheets > res.layouts.length) {
+        var more = document.createElement("div");
+        more.className = "report-subhead";
+        more.textContent = "Showing first " + res.layouts.length + " of " + res.sheets + " sheets.";
+        body.appendChild(more);
+      }
+    }
 
     if (sum) {
       sum.textContent = res.sheets + " sheet(s)";
