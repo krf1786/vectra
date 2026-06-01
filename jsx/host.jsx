@@ -40,9 +40,22 @@ function asp_ensureJSON() {
         return true;
     }
 
-    var jsonFile = new File(ASP_HOST_DIR.fsName + "/json2.js");
-    if (!jsonFile.exists) {
-        throw new Error("json2.js not found: " + jsonFile.fsName);
+    // Resolve json2.js robustly. When CEP auto-loads this file via the manifest
+    // <ScriptPath>, $.fileName is not set, so ASP_HOST_DIR collapses to root.
+    // The bridge sets ASP_JSX_DIR to the real /jsx folder; prefer that, then
+    // fall back to ASP_HOST_DIR (valid when loaded via $.evalFile).
+    var candidates = [];
+    try { if (typeof ASP_JSX_DIR !== "undefined" && ASP_JSX_DIR) { candidates.push(ASP_JSX_DIR + "/json2.js"); } } catch (e0) {}
+    try { if (ASP_HOST_DIR && ASP_HOST_DIR.fsName) { candidates.push(ASP_HOST_DIR.fsName + "/json2.js"); } } catch (e1) {}
+
+    var jsonFile = null;
+    var i;
+    for (i = 0; i < candidates.length; i += 1) {
+        var f = new File(candidates[i]);
+        if (f.exists) { jsonFile = f; break; }
+    }
+    if (!jsonFile) {
+        throw new Error("json2.js not found. Looked in: " + (candidates.length ? candidates.join(", ") : "(no candidate paths)"));
     }
 
     $.evalFile(jsonFile);

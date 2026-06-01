@@ -46,8 +46,10 @@
       // ExtendScript engine on panel open, so the functions are usually already
       // defined. Trust that first; only fall back to $.evalFile (with a path
       // that can be finicky to resolve) when they're missing.
+      var jsxDir = extRoot + "/jsx";
       var loader =
         'try {' +
+        '  ASP_JSX_DIR = "' + esc(jsxDir) + '";' +
         '  if (' + cond + ') { "LOADED"; }' +
         '  else {' +
         '    var __f = new File("' + esc(jsxPath) + '");' +
