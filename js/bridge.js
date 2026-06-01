@@ -47,9 +47,23 @@
       // defined. Trust that first; only fall back to $.evalFile (with a path
       // that can be finicky to resolve) when they're missing.
       var jsxDir = extRoot + "/jsx";
+
+      // ExtendScript's File() constructor mis-handles the space in
+      // "Application Support" and reports the file missing. Since this panel
+      // runs with Node enabled, read json2.js with Node (which handles spaces
+      // fine) and inject its source so JSON is defined in the ExtendScript
+      // engine directly — no ExtendScript file lookup needed.
+      var jsonPoly = "";
+      try {
+        if (typeof require === "function") {
+          jsonPoly = require("fs").readFileSync(jsxDir + "/json2.js", "utf8") + "\n;";
+        }
+      } catch (fsErr) { jsonPoly = ""; }
+
       var loader =
         'try {' +
         '  ASP_JSX_DIR = "' + esc(jsxDir) + '";' +
+        jsonPoly +
         '  if (' + cond + ') { "LOADED"; }' +
         '  else {' +
         '    var __f = new File("' + esc(jsxPath) + '");' +
