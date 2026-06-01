@@ -28,6 +28,10 @@
       }
 
       var extRoot = cs.getSystemPath(SystemPath.EXTENSION);
+      // getSystemPath can return a URI-encoded path (e.g. spaces as %20), which
+      // $.evalFile then can't find -> "IOError: File or folder does not exist".
+      // Decode it back to a real filesystem path.
+      try { extRoot = decodeURIComponent(extRoot); } catch (decErr) {}
       var jsxPath = extRoot + "/jsx/host.jsx";
       onStatus("Loading host script...");
 
@@ -40,8 +44,12 @@
 
       var loader =
         'try {' +
-        '  $.evalFile("' + esc(jsxPath) + '");' +
-        '  (' + cond + ') ? "LOADED" : "NO_FUNC";' +
+        '  var __f = new File("' + esc(jsxPath) + '");' +
+        '  if (!__f.exists) { "NO_FILE:" + __f.fsName; }' +
+        '  else {' +
+        '    $.evalFile(__f);' +
+        '    (' + cond + ') ? "LOADED" : "NO_FUNC";' +
+        '  }' +
         '} catch (e) { "LOAD_ERR:" + e.toString(); }';
 
       cs.evalScript(loader, function (res) {
@@ -55,6 +63,8 @@
         hostLoaded = false;
         if (res === "NO_FUNC") {
           onStatus("host.jsx loaded, but required functions are missing.", "error");
+        } else if (res && res.indexOf("NO_FILE:") === 0) {
+          onStatus("Host script not found at: " + res.substring(8) + " — re-run install-macos.sh.", "error");
         } else if (res && res.indexOf("LOAD_ERR:") === 0) {
           onStatus("Host load error: " + res.substring(9), "error");
         } else {
