@@ -427,48 +427,40 @@
     return out;
   }
 
+  // Fill ONE bin. parts are taken in the given order (caller pre-sorts); each
+  // is placed into its best-fit free rect (MaxRects BSSF), and any that don't
+  // fit are returned in `remaining` for the next bin.
   function packBin(parts, W, H, rot) {
     var free = [{ x: 0, y: 0, w: W, h: H }];
     var placed = [];
-    var remaining = parts.slice();
-    while (true) {
+    var remaining = [];
+    var i;
+    var f;
+    var s;
+    for (i = 0; i < parts.length; i += 1) {
+      var p = parts[i];
+      var bestF = -1;
       var b1 = Infinity;
       var b2 = Infinity;
-      var bi = -1;
-      var bx = 0;
-      var by = 0;
       var brot = false;
-      var i;
-      var f;
-      for (i = 0; i < remaining.length; i += 1) {
-        var p = remaining[i];
-        for (f = 0; f < free.length; f += 1) {
-          var fr = free[f];
-          if (p.w <= fr.w && p.h <= fr.h) {
-            var lh = fr.w - p.w;
-            var lv = fr.h - p.h;
-            var s1 = Math.min(lh, lv);
-            var s2 = Math.max(lh, lv);
-            if (s1 < b1 || (s1 === b1 && s2 < b2)) { b1 = s1; b2 = s2; bi = i; bx = fr.x; by = fr.y; brot = false; }
-          }
-          if (rot && p.h <= fr.w && p.w <= fr.h) {
-            var lh2 = fr.w - p.h;
-            var lv2 = fr.h - p.w;
-            var r1 = Math.min(lh2, lv2);
-            var r2 = Math.max(lh2, lv2);
-            if (r1 < b1 || (r1 === b1 && r2 < b2)) { b1 = r1; b2 = r2; bi = i; bx = fr.x; by = fr.y; brot = true; }
-          }
+      for (f = 0; f < free.length; f += 1) {
+        var fr = free[f];
+        if (p.w <= fr.w && p.h <= fr.h) {
+          var s1 = Math.min(fr.w - p.w, fr.h - p.h);
+          var s2 = Math.max(fr.w - p.w, fr.h - p.h);
+          if (s1 < b1 || (s1 === b1 && s2 < b2)) { b1 = s1; b2 = s2; bestF = f; brot = false; }
+        }
+        if (rot && p.h <= fr.w && p.w <= fr.h) {
+          var r1 = Math.min(fr.w - p.h, fr.h - p.w);
+          var r2 = Math.max(fr.w - p.h, fr.h - p.w);
+          if (r1 < b1 || (r1 === b1 && r2 < b2)) { b1 = r1; b2 = r2; bestF = f; brot = true; }
         }
       }
-      if (bi < 0) { break; }
-      var part = remaining[bi];
-      var pw = brot ? part.h : part.w;
-      var ph = brot ? part.w : part.h;
-      var node = { x: bx, y: by, w: pw, h: ph };
-      placed.push(part);
-      remaining.splice(bi, 1);
+      if (bestF < 0) { remaining.push(p); continue; }
+      var sel = free[bestF];
+      var node = { x: sel.x, y: sel.y, w: brot ? p.h : p.w, h: brot ? p.w : p.h };
+      placed.push(p);
       var nf = [];
-      var s;
       for (f = 0; f < free.length; f += 1) {
         var sp = nestSplit(free[f], node);
         for (s = 0; s < sp.length; s += 1) { nf.push(sp[s]); }
@@ -487,9 +479,11 @@
       var fits = (p.w <= W && p.h <= H) || (rot && p.h <= W && p.w <= H);
       if (fits) { pool.push(p); } else { oversized += 1; }
     }
+    // Largest-first improves packing quality.
+    pool.sort(function (a, b) { return (b.w * b.h) - (a.w * a.h); });
     var sheets = 0;
     var guard = 0;
-    while (pool.length && guard < 10000) {
+    while (pool.length && guard < 100000) {
       guard += 1;
       var r = packBin(pool, W, H, rot);
       if (r.placed.length === 0) { break; }
@@ -503,36 +497,41 @@
     var W = parseFloat($("#stockW").value) || 0;
     var H = parseFloat($("#stockH").value) || 0;
     var gap = parseFloat($("#nestGap").value) || 0;
+    var qty = parseInt($("#nestQty").value, 10) || 1;
     var rot = $("#nestRotate").checked;
     if (W <= 0 || H <= 0) {
       setStatus("Enter a valid stock sheet size.", "error");
       return;
     }
+    if (qty < 1) { qty = 1; }
     setStatus("Calculating nesting...");
     hostCall("asp_usageReport(\"auto\")", function (data, reply) {
       if (!data || !data.ok) {
         setStatus("Nesting failed: " + ((data && data.error) || String(reply)), "error");
         return;
       }
-      renderNesting(data, W, H, gap, rot);
+      renderNesting(data, W, H, gap, qty, rot);
     });
   }
 
-  function renderNesting(data, W, H, gap, rot) {
+  function renderNesting(data, W, H, gap, qty, rot) {
     var body = $("#nestingBody");
     var sum = $("#nestingSummary");
     body.innerHTML = "";
     body.className = "report-body";
 
-    // Group parts by material.
+    // Group parts by material, repeating each part by the job quantity.
     var groups = {};
     var order = [];
     var i;
+    var q;
     for (i = 0; i < data.sheets.length; i += 1) {
       var s = data.sheets[i];
       var key = s.material || "(none)";
       if (!groups[key]) { groups[key] = []; order.push(key); }
-      groups[key].push({ w: s.widthIn + gap, h: s.heightIn + gap, areaIn: s.areaIn });
+      for (q = 0; q < qty; q += 1) {
+        groups[key].push({ w: s.widthIn + gap, h: s.heightIn + gap, areaIn: s.areaIn });
+      }
     }
 
     var tbl = document.createElement("table");
@@ -559,7 +558,8 @@
 
     var note = document.createElement("div");
     note.className = "report-subhead";
-    note.textContent = "Stock " + W + " x " + H + " in, gap " + gap + " in" + (rot ? ", rotation on" : "") +
+    note.textContent = "Stock " + W + " x " + H + " in, gap " + gap + " in, qty " + qty +
+      (rot ? ", rotation on" : "") +
       " — " + totalSheets + " sheet(s) total" + (totalOversized ? (", " + totalOversized + " part(s) too big for stock") : "");
     body.appendChild(note);
 
