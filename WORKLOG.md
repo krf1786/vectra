@@ -4,6 +4,20 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.8.3 preflight validates material spot-color names
+
+RasterLink matches spot colors by exact name, so added a doc-level preflight
+check (`asp_checkMaterialSpots`) that compares every spot in the swatch palette
+against a canonical list (`ASP_MATERIAL_SPOTS`, near top of host.jsx — edit to
+match the swatch library): Black Gloss, Black Matt, Mirror gold gloss, Mirror
+gold Matt, Mirror Silver Gloss, Mirror Silver Matt, SC White, White Gloss,
+Gloss, Acrylic Gold. Wrong casing/spacing -> ERROR ("must be named exactly
+'X'"); close misspelling (Levenshtein <= 2) -> WARN ("looks like a misspelling
+of 'X'"); exact matches reported as an INFO "Material spots present: …" line.
+Cut spots and [Registration] are skipped (cut naming is already checked per
+sheet). Helpers added: asp_normName, asp_levenshtein. Runs automatically with
+preflight after each Scan.
+
 ## 2026-06-01 — v0.8.2 removed source/thickness/substrate dropdowns
 
 Those controls were inputs for the (now-removed) render, so they no longer

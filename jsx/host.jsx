@@ -13,6 +13,25 @@ var ASP_PREVIEW_LAYER_NAME = "Acrylic Stack Preview";
 // kept below, gated on this flag, for when a reliable masking approach is added.
 var ASP_ART_CLIP_TO_SHAPE = false;
 
+// Canonical material / special-color spot names, EXACTLY as RasterLink expects
+// them (RasterLink matches spot colors by name, case- and spelling-sensitive).
+// Preflight checks every spot color in the document against this list and flags
+// wrong casing/spacing (fail) or likely misspellings (warn). Edit this list to
+// match your swatch library. Cut-line spots (CutContour, etc.) are handled
+// separately and are intentionally NOT listed here.
+var ASP_MATERIAL_SPOTS = [
+    "Black Gloss",
+    "Black Matt",
+    "Mirror gold gloss",
+    "Mirror gold Matt",
+    "Mirror Silver Gloss",
+    "Mirror Silver Matt",
+    "SC White",
+    "White Gloss",
+    "Gloss",
+    "Acrylic Gold"
+];
+
 function asp_ensureJSON() {
     if (typeof JSON !== "undefined" && JSON.stringify && JSON.parse) {
         return true;
@@ -1882,6 +1901,7 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
         out.push({ sheet: 0, level: "warn", msg: "Document color mode is RGB (print is usually CMYK)." });
         summary.warnings += 1;
     }
+    asp_checkMaterialSpots(doc, out, summary);
 
     for (i = 0; i < layers.length; i += 1) {
         var rf = rowFounds[i] || {};
@@ -1950,6 +1970,104 @@ function asp_countCutSpots(doc) {
         }
     } catch (e) {}
     return n;
+}
+
+// Lowercase, trim, and collapse internal whitespace runs to one space.
+function asp_normName(s) {
+    var t = String(s == null ? "" : s).toLowerCase();
+    t = t.replace(/^\s+/, "").replace(/\s+$/, "");
+    t = t.replace(/\s+/g, " ");
+    return t;
+}
+
+// Levenshtein edit distance between two strings (ES3-safe, two-row).
+function asp_levenshtein(a, b) {
+    var m = a.length;
+    var n = b.length;
+    if (m === 0) { return n; }
+    if (n === 0) { return m; }
+    var prev = [];
+    var cur = [];
+    var i;
+    var j;
+    for (j = 0; j <= n; j += 1) { prev[j] = j; }
+    for (i = 1; i <= m; i += 1) {
+        cur[0] = i;
+        for (j = 1; j <= n; j += 1) {
+            var cost = (a.charAt(i - 1) === b.charAt(j - 1)) ? 0 : 1;
+            var del = prev[j] + 1;
+            var ins = cur[j - 1] + 1;
+            var sub = prev[j - 1] + cost;
+            var min = del < ins ? del : ins;
+            if (sub < min) { min = sub; }
+            cur[j] = min;
+        }
+        for (j = 0; j <= n; j += 1) { prev[j] = cur[j]; }
+    }
+    return prev[n];
+}
+
+// Validate every spot color in the document's swatch palette against the
+// canonical ASP_MATERIAL_SPOTS list. Wrong casing/spacing -> fail; close
+// misspelling (edit distance <= 2) -> warn. Reports which materials are present.
+// Cut-line spots and [Registration] are skipped (handled elsewhere).
+function asp_checkMaterialSpots(doc, out, summary) {
+    var present = [];
+    var seen = {};
+    var i;
+    var j;
+    var spotNames = [];
+
+    try {
+        for (i = 0; i < doc.spots.length; i += 1) {
+            spotNames.push(String(doc.spots[i].name));
+        }
+    } catch (e) {}
+
+    for (i = 0; i < spotNames.length; i += 1) {
+        var s = spotNames[i];
+        var sn = asp_normName(s);
+        if (sn === "" || sn === "[registration]") { continue; }
+        if (asp_isCutSpotName(s)) { continue; }
+
+        // Exact match -> recognized material, record as present.
+        var exact = null;
+        for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
+            if (ASP_MATERIAL_SPOTS[j] === s) { exact = ASP_MATERIAL_SPOTS[j]; break; }
+        }
+        if (exact) {
+            if (!seen[exact]) { seen[exact] = true; present.push(exact); }
+            continue;
+        }
+
+        // Same name ignoring case/spacing -> wrong casing or spacing.
+        var ci = null;
+        for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
+            if (asp_normName(ASP_MATERIAL_SPOTS[j]) === sn) { ci = ASP_MATERIAL_SPOTS[j]; break; }
+        }
+        if (ci) {
+            asp_pfPush(out, summary, 0, "fail",
+                "Spot color '" + s + "' must be named exactly '" + ci + "' (RasterLink matches names exactly).");
+            continue;
+        }
+
+        // Close edit distance -> likely a misspelling of a material name.
+        var best = null;
+        var bestD = 999;
+        for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
+            var d = asp_levenshtein(sn, asp_normName(ASP_MATERIAL_SPOTS[j]));
+            if (d < bestD) { bestD = d; best = ASP_MATERIAL_SPOTS[j]; }
+        }
+        if (best && bestD > 0 && bestD <= 2) {
+            asp_pfPush(out, summary, 0, "warn",
+                "Spot color '" + s + "' looks like a misspelling of '" + best + "'.");
+        }
+        // Otherwise: an unrelated spot color, left alone.
+    }
+
+    if (present.length > 0) {
+        out.push({ sheet: 0, level: "info", msg: "Material spots present: " + present.join(", ") + "." });
+    }
 }
 
 function asp_preflightScan(doc, layerData, sourceMode, cutKey) {
