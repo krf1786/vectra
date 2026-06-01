@@ -4,6 +4,15 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.8.2 removed source/thickness/substrate dropdowns
+
+Those controls were inputs for the (now-removed) render, so they no longer
+affected anything. Removed the Source dropdown (scan/preflight/colors now always
+use "auto" detection) and the per-sheet Thickness/Substrate dropdowns. Each
+sheet row is now just its title/meta + the color swatches. Dropped the dead
+helpers (makeSelect/makeNumber/hasOption/handleStackChange/refreshLayerControls/
+closest) and the stackList change listener.
+
 ## 2026-06-01 — v0.8.1 per-sheet color swatches back in the panel (HTML)
 
 The color swatches that the old render drew via the info box (`asp_drawInfoBox`)

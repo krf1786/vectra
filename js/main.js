@@ -57,7 +57,7 @@
 
   function handleScan() {
     withHost(function () {
-      var mode = $("#sourceMode").value || "auto";
+      var mode = "auto";  // source dropdown removed; always auto-detect
       var scanBtn = $("#scanBtn");
 
       scanBtn.disabled = true;
@@ -101,7 +101,7 @@
   }
 
   function runColorData() {
-    var mode = $("#sourceMode").value || "auto";
+    var mode = "auto";  // source dropdown removed; always auto-detect
     withHost(function () {
       cs.evalScript("asp_sheetColorData(" + quoteScriptString(mode) + ")", receiveColorData);
     });
@@ -181,7 +181,7 @@
   }
 
   function runPreflight() {
-    var mode = $("#sourceMode").value || "auto";
+    var mode = "auto";  // source dropdown removed; always auto-detect
     withHost(function () {
       cs.evalScript("asp_preflightDocument(" + quoteScriptString(mode) + ")", receivePreflight);
     });
@@ -247,7 +247,6 @@
   function renderLayerRow(layer, index) {
     var row = document.createElement("div");
     var title = document.createElement("div");
-    var controls = document.createElement("div");
     var source = document.createElement("span");
     var name = document.createElement("strong");
     var meta = document.createElement("span");
@@ -266,130 +265,9 @@
     title.appendChild(name);
     title.appendChild(meta);
 
-    controls.className = "layer-controls";
-    controls.appendChild(makeSelect("Thickness", "thickness", [
-      ["0.0625", "1/16\""],
-      ["0.125", "1/8\""],
-      ["0.25", "1/4\""],
-      ["0.5", "1/2\""],
-      ["custom", "Custom"]
-    ], String(layer.thickness)));
-    controls.appendChild(makeNumber("Inches", "customThickness", layer.thickness));
-    controls.appendChild(makeSelect("Substrate", "substrate", [
-      ["clear", "Clear"],
-      ["frosted", "Frosted"],
-      ["white", "White"],
-      ["black", "Black"],
-      ["mirror", "Mirror"]
-    ], layer.substrate));
-
     row.appendChild(title);
-    row.appendChild(controls);
-    refreshLayerControls(row, layer);
 
     return row;
-  }
-
-  function makeSelect(label, field, options, value) {
-    var wrap = document.createElement("label");
-    var text = document.createElement("span");
-    var select = document.createElement("select");
-    var i;
-
-    wrap.className = "field";
-    text.textContent = label;
-    select.setAttribute("data-field", field);
-
-    for (i = 0; i < options.length; i += 1) {
-      var opt = document.createElement("option");
-      opt.value = options[i][0];
-      opt.textContent = options[i][1];
-      select.appendChild(opt);
-    }
-
-    select.value = hasOption(select, value) ? value : "custom";
-    wrap.appendChild(text);
-    wrap.appendChild(select);
-    return wrap;
-  }
-
-  function makeNumber(label, field, value) {
-    var wrap = document.createElement("label");
-    var text = document.createElement("span");
-    var input = document.createElement("input");
-
-    wrap.className = "field custom-thickness";
-    text.textContent = label;
-    input.type = "number";
-    input.min = "0.01";
-    input.step = "0.01";
-    input.value = String(value || 0.125);
-    input.setAttribute("data-field", field);
-    wrap.appendChild(text);
-    wrap.appendChild(input);
-    return wrap;
-  }
-
-  function hasOption(select, value) {
-    var i;
-    for (i = 0; i < select.options.length; i += 1) {
-      if (select.options[i].value === String(value)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function handleStackChange(evt) {
-    var fieldEl = evt.target;
-    var row = closest(fieldEl, "layer-row");
-    var index;
-    var layer;
-    var field;
-
-    if (!currentStack || !row || !fieldEl.getAttribute("data-field")) {
-      return;
-    }
-
-    index = parseInt(row.getAttribute("data-index"), 10);
-    layer = currentStack.layers[index];
-    field = fieldEl.getAttribute("data-field");
-
-    if (!layer) { return; }
-
-    if (field === "thickness") {
-      if (fieldEl.value !== "custom") {
-        layer.thickness = parseFloat(fieldEl.value);
-        row.querySelector('[data-field="customThickness"]').value = String(layer.thickness);
-      }
-    } else if (field === "customThickness") {
-      layer.thickness = parseFloat(fieldEl.value) || layer.thickness;
-      row.querySelector('[data-field="thickness"]').value = "custom";
-    } else {
-      layer[field] = fieldEl.value;
-    }
-
-    refreshLayerControls(row, layer);
-    setStatus("Stack settings updated.");
-  }
-
-  function refreshLayerControls(row, layer) {
-    var thicknessSelect = row.querySelector('[data-field="thickness"]');
-    var customWrap = row.querySelector(".custom-thickness");
-
-    if (thicknessSelect && customWrap) {
-      customWrap.style.display = thicknessSelect.value === "custom" ? "" : "none";
-    }
-  }
-
-  function closest(el, className) {
-    while (el && el !== document) {
-      if ((" " + el.className + " ").indexOf(" " + className + " ") >= 0) {
-        return el;
-      }
-      el = el.parentNode;
-    }
-    return null;
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -399,7 +277,6 @@
 
     $("#pingBtn").addEventListener("click", handlePing);
     $("#scanBtn").addEventListener("click", handleScan);
-    $("#stackList").addEventListener("change", handleStackChange);
     if (cs) {
       setStatus("Panel loaded. Loading host script...");
       loadHostScript(null);
