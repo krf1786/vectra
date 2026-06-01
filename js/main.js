@@ -520,56 +520,42 @@
     body.innerHTML = "";
     body.className = "report-body";
 
-    // Group parts by material, repeating each part by the job quantity.
-    var groups = {};
-    var order = [];
+    // Single material: pool every part (repeated by quantity) onto one stock.
+    var parts = [];
+    var areaSum = 0;
     var i;
     var q;
     for (i = 0; i < data.sheets.length; i += 1) {
       var s = data.sheets[i];
-      var key = s.material || "(none)";
-      if (!groups[key]) { groups[key] = []; order.push(key); }
       for (q = 0; q < qty; q += 1) {
-        groups[key].push({ w: s.widthIn + gap, h: s.heightIn + gap, areaIn: s.areaIn });
+        parts.push({ w: s.widthIn + gap, h: s.heightIn + gap, areaIn: s.areaIn });
+        areaSum += s.areaIn;
       }
     }
 
+    var res = nestParts(parts, W, H, rot);
+    var util = res.sheets > 0 ? Math.round((areaSum / (res.sheets * W * H)) * 100) : 0;
+
     var tbl = document.createElement("table");
     tbl.className = "report-table";
-    tbl.appendChild(reportRow(["Material", "Parts", "Sheets", "Util %", "Oversized"], true));
-
-    var totalSheets = 0;
-    var totalOversized = 0;
-    for (i = 0; i < order.length; i += 1) {
-      var mat = order[i];
-      var parts = groups[mat];
-      var res = nestParts(parts, W, H, rot);
-      totalSheets += res.sheets;
-      totalOversized += res.oversized;
-
-      var areaSum = 0;
-      var j;
-      for (j = 0; j < parts.length; j += 1) { areaSum += parts[j].areaIn; }
-      var util = res.sheets > 0 ? Math.round((areaSum / (res.sheets * W * H)) * 100) : 0;
-
-      tbl.appendChild(reportRow([mat, parts.length, res.sheets, util + "%", res.oversized || ""], false));
-    }
+    tbl.appendChild(reportRow(["Parts", "Sheets needed", "Util %", "Oversized"], true));
+    tbl.appendChild(reportRow([parts.length, res.sheets, util + "%", res.oversized || ""], false));
     body.appendChild(tbl);
 
     var note = document.createElement("div");
     note.className = "report-subhead";
     note.textContent = "Stock " + W + " x " + H + " in, gap " + gap + " in, qty " + qty +
       (rot ? ", rotation on" : "") +
-      " — " + totalSheets + " sheet(s) total" + (totalOversized ? (", " + totalOversized + " part(s) too big for stock") : "");
+      (res.oversized ? (" — " + res.oversized + " part(s) too big for stock") : "");
     body.appendChild(note);
 
     if (sum) {
-      sum.textContent = totalSheets + " sheet(s)";
-      sum.className = "hint-inline" + (totalOversized ? " pf-sum-fail" : "");
+      sum.textContent = res.sheets + " sheet(s)";
+      sum.className = "hint-inline" + (res.oversized ? " pf-sum-fail" : "");
     }
-    setStatus("Nesting: " + totalSheets + " stock sheet(s)" +
-      (totalOversized ? (", " + totalOversized + " oversized") : "") + ".",
-      totalOversized ? "error" : "success");
+    setStatus("Nesting: " + res.sheets + " stock sheet(s) for " + parts.length + " part(s)" +
+      (res.oversized ? (", " + res.oversized + " oversized") : "") + ".",
+      res.oversized ? "error" : "success");
   }
 
   function renderError(text) {
