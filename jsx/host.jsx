@@ -1,0 +1,2432 @@
+// host.jsx - Illustrator-side ExtendScript.
+// ExtendScript is ES3-era. Keep this file free of const/let/arrow functions.
+
+var ASP_HOST_FILE = new File($.fileName);
+var ASP_HOST_DIR = ASP_HOST_FILE.parent;
+var ASP_PREVIEW_ARTBOARD_NAME = "Acrylic Stack Preview";
+var ASP_PREVIEW_LAYER_NAME = "Acrylic Stack Preview";
+
+// When true, artwork captured onto a sheet's face is clipped to the cut shape.
+// Currently OFF: clipping PDF artwork (which carries its own nested clip groups)
+// inside an outer mask makes Illustrator render the group empty, so the art is
+// drawn unclipped (it can overflow the silhouette edges). The clip code path is
+// kept below, gated on this flag, for when a reliable masking approach is added.
+var ASP_ART_CLIP_TO_SHAPE = false;
+
+function asp_ensureJSON() {
+    if (typeof JSON !== "undefined" && JSON.stringify && JSON.parse) {
+        return true;
+    }
+
+    var jsonFile = new File(ASP_HOST_DIR.fsName + "/json2.js");
+    if (!jsonFile.exists) {
+        throw new Error("json2.js not found: " + jsonFile.fsName);
+    }
+
+    $.evalFile(jsonFile);
+    if (typeof JSON === "undefined" || !JSON.stringify) {
+        throw new Error("json2.js loaded but JSON.stringify is unavailable.");
+    }
+
+    return true;
+}
+
+function asp_reply(obj) {
+    asp_ensureJSON();
+    return JSON.stringify(obj);
+}
+
+function asp_ping() {
+    try {
+        var appName = app.name;
+        var version = app.version;
+        var hasDoc = (app.documents.length > 0);
+        var docName = hasDoc ? app.activeDocument.name : "(no document open)";
+        var abCount = hasDoc ? app.activeDocument.artboards.length : 0;
+        var layerCount = hasDoc ? app.activeDocument.layers.length : 0;
+
+        return [
+            "ok",
+            appName,
+            version,
+            docName,
+            String(abCount),
+            String(layerCount)
+        ].join("|");
+    } catch (e) {
+        return "err|" + e.toString();
+    }
+}
+
+function asp_scanDocument(sourceMode) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({
+                ok: false,
+                error: "No Illustrator document is open."
+            });
+        }
+
+        var doc = app.activeDocument;
+        var requested = sourceMode || "auto";
+        var source = asp_chooseSource(doc, requested);
+        var layers = [];
+
+        if (source === "artboards") {
+            layers = asp_scanArtboards(doc);
+        } else if (source === "layers") {
+            layers = asp_scanLayers(doc);
+        } else {
+            return asp_reply({
+                ok: false,
+                error: "Unsupported source mode: " + requested
+            });
+        }
+
+        return asp_reply({
+            ok: true,
+            stack: {
+                docName: doc.name,
+                source: source,
+                sourceRequested: requested,
+                scannedAt: asp_nowStamp(),
+                layerCount: layers.length,
+                layers: layers,
+                view: {
+                    mode: "isometric",
+                    angle: 18,
+                    tilt: 12
+                }
+            }
+        });
+    } catch (e) {
+        try {
+            return asp_reply({
+                ok: false,
+                error: e.toString()
+            });
+        } catch (jsonErr) {
+            return "{\"ok\":false,\"error\":\"" + asp_jsonSafe(e.toString()) + "\"}";
+        }
+    }
+}
+
+function asp_renderStack(stackJson) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({
+                ok: false,
+                error: "No Illustrator document is open."
+            });
+        }
+
+        asp_ensureJSON();
+
+        var stack = JSON.parse(stackJson);
+        var doc = app.activeDocument;
+        var artboardIndex = asp_preparePreviewArtboard(doc);
+        var artboard = doc.artboards[artboardIndex];
+        var rect = artboard.artboardRect;
+        var layer = asp_preparePreviewLayer(doc);
+        var diagnostics = [];
+        var preflight = { items: [], summary: { errors: 0, warnings: 0 } };
+
+        asp_drawStackPreview(doc, layer, rect, stack, diagnostics, preflight);
+        doc.artboards.setActiveArtboardIndex(artboardIndex);
+
+        return asp_reply({
+            ok: true,
+            artboardName: ASP_PREVIEW_ARTBOARD_NAME,
+            artboardIndex: artboardIndex + 1,
+            layerName: ASP_PREVIEW_LAYER_NAME,
+            shapes: diagnostics,
+            preflight: preflight
+        });
+    } catch (e) {
+        return asp_reply({
+            ok: false,
+            error: e.toString()
+        });
+    }
+}
+
+function asp_exportPreviewPNG(stackJson) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({
+                ok: false,
+                error: "No Illustrator document is open."
+            });
+        }
+
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var artboardIndex = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+        var stack = JSON.parse(stackJson);
+
+        if (artboardIndex < 0) {
+            var renderResult = JSON.parse(asp_renderStack(stackJson));
+            if (!renderResult.ok) {
+                return asp_reply(renderResult);
+            }
+            artboardIndex = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+        }
+
+        if (artboardIndex < 0) {
+            return asp_reply({
+                ok: false,
+                error: "Preview artboard was not created."
+            });
+        }
+
+        doc.artboards.setActiveArtboardIndex(artboardIndex);
+
+        var outFile = asp_previewExportFile(doc, stack);
+        var options = new ExportOptionsPNG24();
+        options.artBoardClipping = true;
+        options.antiAliasing = true;
+        options.transparency = true;
+        options.horizontalScale = 100;
+        options.verticalScale = 100;
+
+        doc.exportFile(outFile, ExportType.PNG24, options);
+
+        return asp_reply({
+            ok: true,
+            path: outFile.fsName
+        });
+    } catch (e) {
+        return asp_reply({
+            ok: false,
+            error: e.toString()
+        });
+    }
+}
+
+// Standalone preflight: scans the document and runs the checks WITHOUT drawing
+// the stack-preview artboard. Used by the dedicated Preflight panel.
+function asp_preflightDocument(sourceMode) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var requested = sourceMode || "auto";
+        var source = asp_chooseSource(doc, requested);
+        var layers = [];
+
+        if (source === "artboards") {
+            layers = asp_scanArtboards(doc);
+        } else if (source === "layers") {
+            layers = asp_scanLayers(doc);
+        } else {
+            return asp_reply({ ok: false, error: "Unsupported source mode: " + requested });
+        }
+
+        var stack = { docName: doc.name, source: source, layers: layers };
+        var rowFounds = [];
+        var i;
+        for (i = 0; i < layers.length; i += 1) {
+            var rb = asp_sourceBoundsForLayer(doc, layers[i], source);
+            rowFounds.push(asp_findSilhouetteItem(doc, layers[i], source, rb));
+        }
+
+        var items = [];
+        var summary = asp_runPreflight(doc, stack, rowFounds, items);
+
+        return asp_reply({
+            ok: true,
+            docName: doc.name,
+            source: source,
+            layerCount: layers.length,
+            preflight: { items: items, summary: summary, sheets: asp_sheetNames(layers) }
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_chooseSource(doc, requested) {
+    var artboardCount = doc.artboards.length;
+    var layerCount = doc.layers.length;
+
+    if (requested === "artboards" || requested === "layers") {
+        return requested;
+    }
+
+    if (artboardCount >= 2) {
+        return "artboards";
+    }
+    if (layerCount >= 2) {
+        return "layers";
+    }
+    if (artboardCount >= 1) {
+        return "artboards";
+    }
+
+    return "layers";
+}
+
+function asp_preparePreviewArtboard(doc) {
+    var existing = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+    var baseRect = doc.artboards[0].artboardRect;
+    var width = 720;
+    var height = 520;
+    var gap = 80;
+    var rect;
+
+    if (existing >= 0) {
+        return existing;
+    }
+
+    rect = [
+        baseRect[2] + gap,
+        baseRect[1],
+        baseRect[2] + gap + width,
+        baseRect[1] - height
+    ];
+    doc.artboards.add(rect);
+    existing = doc.artboards.length - 1;
+    doc.artboards[existing].name = ASP_PREVIEW_ARTBOARD_NAME;
+
+    return existing;
+}
+
+function asp_findArtboardIndex(doc, name) {
+    var i;
+
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        if (doc.artboards[i].name === name) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+function asp_preparePreviewLayer(doc) {
+    var layer = asp_getLayerByName(doc, ASP_PREVIEW_LAYER_NAME);
+
+    if (!layer) {
+        layer = doc.layers.add();
+        layer.name = ASP_PREVIEW_LAYER_NAME;
+    }
+
+    layer.visible = true;
+    layer.locked = false;
+    asp_clearLayer(layer);
+
+    return layer;
+}
+
+function asp_getLayerByName(doc, name) {
+    var i;
+
+    for (i = 0; i < doc.layers.length; i += 1) {
+        if (doc.layers[i].name === name) {
+            return doc.layers[i];
+        }
+    }
+
+    return null;
+}
+
+function asp_clearLayer(layer) {
+    var i;
+
+    for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
+        try {
+            layer.pageItems[i].remove();
+        } catch (e) {}
+    }
+}
+
+function asp_drawStackPreview(doc, targetLayer, artRect, stack, diagnostics, preflightOut) {
+    var layers = stack.layers || [];
+    if (!diagnostics) { diagnostics = []; }
+    var view = stack.view || {};
+    var mode = view.mode || "isometric";
+    var flat = (view.render3d === false);
+    var angle = Number(view.angle);
+    var tilt = Number(view.tilt);
+    var maxW = asp_maxLayerValue(layers, "widthPt", 420);
+    var maxH = asp_maxLayerValue(layers, "heightPt", 280);
+    var fitW = 380;
+    var fitH = 240;
+    var scale = Math.min(fitW / maxW, fitH / maxH);
+    var faceW = Math.max(120, maxW * scale);
+    var faceH = Math.max(80, maxH * scale);
+    var exploded = mode === "exploded";
+    var i;
+
+    if (isNaN(angle)) { angle = 7; }
+    if (isNaN(tilt)) { tilt = 7; }
+
+    // Per-layer exploded gap, sized so the spacing reads as separation.
+    var gap = exploded ? Math.max(18, faceH * 0.18) : 0;
+
+    var titleBlock = 96;
+    var availH = (artRect[1] - artRect[3]) - titleBlock - 40;
+    // Extrusion direction: slab extrudes DOWN + slightly RIGHT, so the thickness
+    // edge shows along the bottom/right (matches the manual 3D Classic render).
+    // depthDir points from the FRONT face toward the BACK face. AI Y is up, so
+    // "down" is negative Y.
+    var angleRad = Math.max(-60, Math.min(60, angle)) * Math.PI / 180;
+    var tiltRad = Math.max(0, Math.min(45, tilt)) * Math.PI / 180;
+    var depthDirX = flat ? 0 : Math.sin(angleRad);    // + = toward the right
+    var depthDirY = flat ? 0 : -Math.sin(tiltRad);    // - = downward (Y is up in AI)
+
+    asp_addText(targetLayer, "Acrylic Stack Preview", artRect[0] + 30, artRect[1] - 28, 18, asp_rgb(236, 236, 236));
+    asp_addText(targetLayer, stack.docName || doc.name, artRect[0] + 30, artRect[1] - 52, 10, asp_rgb(155, 155, 155));
+    var viewLabel = flat ? "flat (2D)" : (mode + " " + angle + " deg, tilt " + tilt + " deg");
+    asp_addText(targetLayer, "Source: " + (stack.source || "unknown") + " / Layers: " + layers.length + " / " + viewLabel, artRect[0] + 30, artRect[1] - 68, 10, asp_rgb(155, 155, 155));
+
+    // Resolve each sheet's silhouette + ITS OWN BOUNDS (for exact proportions).
+    var rowFounds = [];
+    var rowFrames = [];   // the source frame each shape is mapped THROUGH = its own bounds
+    var maxRealW = 0;
+    var maxRealH = 0;
+    for (i = 0; i < layers.length; i += 1) {
+        var rb = asp_sourceBoundsForLayer(doc, layers[i], stack.source);
+        var rf = asp_findSilhouetteItem(doc, layers[i], stack.source, rb);
+        var ownB = rf.item ? asp_itemBoundsRect(rf.item) : null;
+        var frame = ownB || asp_rectArrayFromObject(layers[i].bounds) || rb;
+        rowFounds.push(rf);
+        rowFrames.push(frame);
+        var rw = Math.abs(frame[2] - frame[0]);
+        var rh = Math.abs(frame[1] - frame[3]);
+        if (rw > maxRealW) { maxRealW = rw; }
+        if (rh > maxRealH) { maxRealH = rh; }
+    }
+    if (maxRealW < 0.0001) { maxRealW = 1; }
+    if (maxRealH < 0.0001) { maxRealH = 1; }
+
+    var boxW = faceW;
+    var boxH = faceH;
+    var sharedScale = Math.min(boxW / maxRealW, boxH / maxRealH);
+
+    // Total down-right step the stack will span (sum of per-sheet steps). Each
+    // step is at least minStep so thin sheets still separate visibly.
+    var minStep = Math.max(18, faceH * 0.06);
+    var totalStep = 0;
+    for (i = 0; i < layers.length - 1; i += 1) {
+        totalStep += Math.max(minStep, asp_layerDepthPx(layers[i].thickness)) + (exploded ? gap : 0);
+    }
+
+    // Center the whole stack (largest panel + the down-right offset spread).
+    var spanX = maxRealW * sharedScale + Math.abs(depthDirX) * totalStep;
+    var spanY = maxRealH * sharedScale + Math.abs(depthDirY) * totalStep;
+    var originLeft = artRect[0] + ((artRect[2] - artRect[0]) - spanX) / 2;
+    var originTop = artRect[3] + 40 + Math.max(0, (availH - spanY) / 2) + spanY;
+    // Bottom sheet (back) front-panel top-left; higher sheets step down-right
+    // from here, staying inside the centered span.
+    var baseLeft = originLeft;
+    var baseTop = originTop;
+
+    // Draw BACK-to-FRONT. cutline-1 (index 0) is the back/bottom sheet. Every
+    // front panel is the SAME scale (sharedScale); higher sheets are simply
+    // offset down+right by the depth stacked under them (parallel extrusion --
+    // NO size falloff). A per-sheet MINIMUM step (minStep, above) guarantees
+    // each higher layer reads as clearly down-right of the one below.
+    var stepAccum = 0;
+    for (i = 0; i < layers.length; i += 1) {
+        var row = layers[i];
+        var depthPx = asp_layerDepthPx(row.thickness);
+        var extraGap = exploded ? i * gap : 0;
+        // This shape's front-panel size, at the shared scale (exact proportions).
+        var frame = rowFrames[i];
+        var fw = Math.abs(frame[2] - frame[0]) * sharedScale;
+        var fh = Math.abs(frame[1] - frame[3]) * sharedScale;
+        // Parallel offset: this sheet's FRONT is shifted DOWN+RIGHT by the steps
+        // accumulated under it. depthDirX>0 = right, depthDirY<0 = down, so
+        // +depthDir already points down-right.
+        var offX = depthDirX * stepAccum;
+        var offY = depthDirY * stepAccum;
+        var fLeft = baseLeft + offX;
+        var fTop = baseTop + offY;
+        var sheetFace = [
+            [fLeft, fTop],
+            [fLeft + fw, fTop],
+            [fLeft + fw, fTop - fh],
+            [fLeft, fTop - fh]
+        ];
+
+        var isTop = (i === layers.length - 1); // topmost / closest sheet
+        asp_drawLayerBlock(doc, targetLayer, sheetFace, depthPx, depthDirX, depthDirY, row, i, stack.source, rowFounds[i], frame, isTop, diagnostics, flat);
+        // Step the NEXT sheet down-right by at least minStep (plus this sheet's
+        // own depth + any exploded gap), so every layer is clearly offset.
+        stepAccum += Math.max(minStep, depthPx) + extraGap;
+    }
+
+    asp_drawLegend(targetLayer, artRect, layers, diagnostics);
+
+    if (stack.showInfoBox) {
+        asp_drawInfoBox(doc, targetLayer, artRect, stack, rowFrames, rowFounds);
+    }
+
+    if (preflightOut) {
+        var summary = asp_runPreflight(doc, stack, rowFounds, preflightOut.items);
+        preflightOut.summary = summary;
+        preflightOut.sheets = asp_sheetNames(layers);
+
+        var badgeColor = summary.errors > 0 ? asp_rgb(225, 90, 90) :
+            (summary.warnings > 0 ? asp_rgb(230, 180, 80) : asp_rgb(120, 205, 140));
+        var badgeText = summary.errors > 0 ?
+            ("PREFLIGHT: " + summary.errors + " error(s), " + summary.warnings + " warning(s)") :
+            (summary.warnings > 0 ? ("PREFLIGHT: " + summary.warnings + " warning(s)") : "PREFLIGHT: passed");
+        asp_addText(targetLayer, badgeText, artRect[0] + 30, artRect[1] - 86, 11, badgeColor);
+    }
+}
+
+// Visible extrusion depth (px) for one layer's thickness. 80 px/inch (halved
+// from 160 per user request) -> 1/4" ~= 20, 1/8" ~= 10.
+function asp_layerDepthPx(thicknessInches) {
+    var t = Number(thicknessInches);
+    if (isNaN(t) || t <= 0) { t = 0.125; }
+    return Math.max(3, t * 80);
+}
+
+function asp_totalDepthPx(layers) {
+    var sum = 0;
+    var i;
+    for (i = 0; i < layers.length; i += 1) {
+        sum += asp_layerDepthPx(layers[i].thickness);
+    }
+    return sum;
+}
+
+// Straight-on product projection.
+//   skewX     - horizontal shear of the top-face reveal (small; gives the
+//               subtle angled hint). Driven by view angle.
+//   topReveal - vertical height of the visible top face above the front face.
+//               Driven by tilt. This is the "slight 3D" reveal, kept shallow.
+// The front face stays axis-aligned (a true rectangle), so the plaque reads
+// face-on rather than as a parallelogram side view.
+function asp_projection(width, height, angle, tilt, mode) {
+    var angleClamped = Math.max(-60, Math.min(60, angle));
+    var tiltClamped = Math.max(0, Math.min(45, tilt));
+    var angleRad = angleClamped * Math.PI / 180;
+    var tiltRad = tiltClamped * Math.PI / 180;
+    // Reveal depth: a fraction of the shorter dimension, scaled by tilt.
+    // Perspective gets a touch more than isometric, per spec (~15 deg product
+    // tilt vs clean technical iso), but both stay shallow.
+    var revealBase = Math.min(width, height) * (mode === "perspective" ? 0.16 : 0.13);
+    var topReveal = Math.sin(tiltRad) * revealBase;
+    // Horizontal shear of the top face only, from the rotation angle. Kept
+    // small so it's a hint of rotation, not a side view.
+    var skewX = Math.sin(angleRad) * topReveal * 0.9;
+
+    if (topReveal < 2) { topReveal = 2; }
+
+    return {
+        skewX: skewX,
+        topReveal: topReveal
+    };
+}
+
+// Draw one acrylic sheet as an extruded slab:
+//   sheetFace  - the 4-corner front-face rectangle this sheet maps onto, in doc
+//                coords [[L,topY],[R,topY],[R,botY],[L,botY]].
+//   depthPx    - this sheet's extrusion depth (from its thickness).
+//   depthDirX/Y- unit-ish direction the extrusion is offset (toward viewer).
+//   frame      - the source frame (the sheet's ARTBOARD rect) the silhouette is
+//                mapped THROUGH, so the shape keeps its in-artboard position.
+// Draws: a SOLID extruded edge (silhouette copy pushed back by depth, darker
+// shade) first, then the front face on top.
+function asp_drawLayerBlock(doc, layer, sheetFace, depthPx, depthDirX, depthDirY, data, index, sourceMode, found, frame, isTop, diagnostics, flat) {
+    var color = asp_substrateColor(data.substrate);
+    var edge = asp_darkenColor(color, 0.78);
+    var alpha = asp_substrateOpacity(data.substrate);
+    var silhouette = found ? found.item : null;
+
+    var diag = null;
+    if (diagnostics) {
+        diag = {
+            index: index + 1,
+            name: data.name,
+            sourceType: data.sourceType,
+            shape: found ? found.shape : "rectangle",
+            via: found ? found.via : "",
+            reason: found ? found.reason : "",
+            fingerprint: asp_silhouetteFingerprint(silhouette),
+            artItems: 0
+        };
+        diagnostics.push(diag);
+    }
+
+    // depthVec points from the FRONT face to the BACK face. The FRONT (stroked,
+    // solid) panel is the viewer-facing one; the thickness recedes UP+LEFT
+    // behind it, so the back panel and slices sit up-left and the front stays
+    // the closest/lowest face. (Negated so the stroked sheetFace reads as front.)
+    var dvx = -depthDirX * depthPx;
+    var dvy = -depthDirY * depthPx;
+    // Back face = front face pushed back along the depth vector.
+    var backFace = [
+        [sheetFace[0][0] + dvx, sheetFace[0][1] + dvy],
+        [sheetFace[1][0] + dvx, sheetFace[1][1] + dvy],
+        [sheetFace[2][0] + dvx, sheetFace[2][1] + dvy],
+        [sheetFace[3][0] + dvx, sheetFace[3][1] + dvy]
+    ];
+
+    // Group all this sheet's pieces so the layer selects/moves as one unit.
+    var group = layer.groupItems.add();
+    group.name = "Sheet " + (index + 1) + " — " + asp_fraction(data.thickness) + " " + data.substrate;
+
+    // Flat (3D off): draw just the face-on silhouette + perimeter stroke for
+    // every sheet, no extruded edge. Sheets are overlaid concentrically, so the
+    // stack reads as a clean front view. Artwork is drawn on the same face.
+    if (flat) {
+        var flatStroke = asp_rgb(90, 90, 90);
+        if (silhouette) {
+            asp_drawSilhouetteOnFace(group, silhouette, frame, sheetFace, color, null, alpha, 0);
+            asp_drawSilhouetteOnFace(group, silhouette, frame, sheetFace, null, flatStroke, 100, 0.25);
+        } else {
+            asp_poly(group, sheetFace, color, null, alpha);
+            asp_poly(group, sheetFace, null, flatStroke, 100);
+        }
+        var flatArt = asp_drawArtworkOnFace(doc, group, data, sourceMode, frame, sheetFace, 100, silhouette);
+        if (diag) { diag.artItems = flatArt; }
+        return;
+    }
+
+    // Solid slab built from STEPPED SILHOUETTE COPIES (bulletproof: every piece
+    // is a full duplicated outline, so there is no point-math and no interior
+    // line/box can appear). Order back-to-front:
+    //   1) BACK panel (offset by full depth) -- NO stroke (covered by slices).
+    //   2) Intermediate copies stepped from back toward front, edge shade, no
+    //      stroke -> they fill the extruded thickness as a solid edge.
+    //   3) FRONT panel (solid color) on top WITH the thin perimeter stroke.
+    // Grey perimeter outline on the front face (full opacity so it reads on
+    // translucent clear acrylic).
+    var stroke = asp_rgb(90, 90, 90);
+    // Outline the viewer-facing FRONT panel of both the FRONT (top) sheet and the
+    // BACK (bottom, index 0) sheet. The front-facing panel is `backFace` (the
+    // up-left silhouette copy) -- `sheetFace` reads as the rear of the slab. The
+    // stroke is drawn right after the backFace fill so it sits on that panel.
+    var isBottom = (index === 0);
+    var strokeFace = isTop || isBottom;
+    // ~1 slice per 3px of depth so thick sheets read solid; capped.
+    var slices = Math.max(2, Math.min(24, Math.round(depthPx / 3)));
+    var s;
+    var f;
+    if (silhouette) {
+        asp_drawSilhouetteOnFace(group, silhouette, frame, backFace, edge, null, Math.min(100, alpha + 18), 0);
+        // Crisp grey perimeter on the front-facing panel, full opacity.
+        if (strokeFace) {
+            asp_drawSilhouetteOnFace(group, silhouette, frame, backFace, null, stroke, 100, 0.25);
+        }
+        for (s = slices - 1; s >= 1; s -= 1) {
+            f = s / slices;
+            asp_drawSilhouetteOnFace(group, silhouette, frame, asp_offsetFace(sheetFace, dvx * f, dvy * f), edge, null, Math.min(100, alpha + 18), 0);
+        }
+        // Rear face fill (translucent, no stroke).
+        asp_drawSilhouetteOnFace(group, silhouette, frame, sheetFace, color, null, alpha, 0);
+    } else {
+        asp_poly(group, backFace, edge, null, Math.min(100, alpha + 18));
+        if (strokeFace) {
+            asp_poly(group, backFace, null, stroke, 100);
+        }
+        for (s = slices - 1; s >= 1; s -= 1) {
+            f = s / slices;
+            asp_poly(group, asp_offsetFace(sheetFace, dvx * f, dvy * f), edge, null, Math.min(100, alpha + 18));
+        }
+        asp_poly(group, sheetFace, color, null, alpha);
+    }
+
+    // Render the artwork (images, text, vectors) from this sheet's source onto
+    // its front-facing panel, clipped to the cut shape. Uses .add() so the art
+    // group lands in FRONT of the substrate fill (and the geometry below it),
+    // making it visible on the face. Drawn for every sheet that has graphics.
+    var artCount = asp_drawArtworkOnFace(doc, group, data, sourceMode, frame, backFace, 100, silhouette);
+    if (diag) { diag.artItems = artCount; }
+}
+
+// Return a copy of a 4-corner face translated by (ox, oy).
+function asp_offsetFace(face, ox, oy) {
+    return [
+        [face[0][0] + ox, face[0][1] + oy],
+        [face[1][0] + ox, face[1][1] + oy],
+        [face[2][0] + ox, face[2][1] + oy],
+        [face[3][0] + ox, face[3][1] + oy]
+    ];
+}
+
+// Map a silhouette through its source frame onto a target face, styled. One
+// path. (frame = the artboard rect, so the shape keeps its in-artboard offset.)
+function asp_drawSilhouetteOnFace(layer, silhouette, frame, face, fill, stroke, alpha, strokeW) {
+    var item = asp_duplicatePathLike(silhouette, layer);
+    if (item) {
+        asp_transformItemToFace(item, frame, face, 0);
+        asp_styleItem(item, fill, stroke, alpha, strokeW);
+    }
+}
+
+// Duplicate the silhouette, map it onto `face`, read its anchor points (the
+// outline as it appears on the front face), then remove the temp copy. Returns
+// an array of [x, y] points, or null.
+function asp_silhouettePointsOnFace(doc, layer, silhouette, frame, face) {
+    var item = asp_duplicatePathLike(silhouette, layer);
+    if (!item) { return null; }
+    asp_transformItemToFace(item, frame, face, 0);
+    var pts = asp_readAnchorPoints(item);
+    try { item.remove(); } catch (e) {}
+    return pts;
+}
+
+// Read [x,y] anchor points from a path or (first path of a) compound/group.
+function asp_readAnchorPoints(item) {
+    var out = [];
+    var pp;
+    var i;
+    try {
+        if (item.pathPoints && item.pathPoints.length) {
+            pp = item.pathPoints;
+        } else if (item.pathItems && item.pathItems.length) {
+            pp = item.pathItems[0].pathPoints;
+        }
+    } catch (e) { return null; }
+    if (!pp || !pp.length) { return null; }
+    for (i = 0; i < pp.length; i += 1) {
+        out.push([pp[i].anchor[0], pp[i].anchor[1]]);
+    }
+    return out;
+}
+
+// Build the extrusion wall as ONE quad per outline segment, but ONLY for the
+// edges that face the extrude direction (the viewer-facing bottom/right rim).
+// For edge p[i]->p[i+1], the OUTWARD normal is found using the polygon winding
+// (signed area): for CCW the outward normal of edge (ex,ey) is (ey,-ex); for CW
+// it is (-ey,ex). A segment is drawn only if outward-normal . depthVec > 0.
+// This skips the far/back rim, so no stray quad spans across the shape (the
+// "box" artifact) and only the real thickness rim shows.
+function asp_extrudeWall(layer, frontPts, dvx, dvy, fill, alpha) {
+    if (!frontPts || frontPts.length < 3) { return; }
+    var n = frontPts.length;
+    var i;
+    // Signed area to determine winding (positive = CCW in standard axes).
+    var area2 = 0;
+    for (i = 0; i < n; i += 1) {
+        var p = frontPts[i];
+        var q = frontPts[(i + 1) % n];
+        area2 += (p[0] * q[1]) - (q[0] * p[1]);
+    }
+    var ccw = area2 > 0;
+    for (i = 0; i < n; i += 1) {
+        var a = frontPts[i];
+        var b = frontPts[(i + 1) % n];
+        var ex = b[0] - a[0];
+        var ey = b[1] - a[1];
+        // Outward normal depends on winding.
+        var nx = ccw ? ey : -ey;
+        var ny = ccw ? -ex : ex;
+        if ((nx * dvx + ny * dvy) <= 0) { continue; } // back-facing rim: skip
+        var quad = [
+            [a[0], a[1]],
+            [b[0], b[1]],
+            [b[0] + dvx, b[1] + dvy],
+            [a[0] + dvx, a[1] + dvy]
+        ];
+        asp_poly(layer, quad, fill, null, alpha);
+    }
+}
+
+function asp_duplicateArtworkToFace(doc, targetLayer, data, face, sourceMode, opacity, silhouette) {
+    var sourceBounds = asp_sourceBoundsForLayer(doc, data, sourceMode);
+    var group = targetLayer.groupItems.add();
+    var duplicated = 0;
+    var i;
+
+    if (!sourceBounds) {
+        return 0;
+    }
+
+    if (sourceMode === "layers") {
+        var sourceLayer = doc.layers[Number(data.sourceRef) - 1];
+        if (!sourceLayer) {
+            group.remove();
+            return 0;
+        }
+        duplicated = asp_duplicateLayerItems(sourceLayer, group);
+    } else {
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            duplicated += asp_duplicateArtboardItem(doc.pageItems[i], group, sourceBounds);
+        }
+    }
+
+    if (duplicated < 1) {
+        group.remove();
+        return 0;
+    }
+
+    asp_transformGroupToFace(group, sourceBounds, face);
+    group.opacity = opacity;
+
+    if (silhouette) {
+        asp_applyClipFromSilhouette(group, silhouette, sourceBounds, face);
+    }
+
+    return duplicated;
+}
+
+function asp_applyClipFromSilhouette(group, silhouette, sourceBounds, face) {
+    var clip = asp_duplicatePathLike(silhouette, group);
+
+    if (!clip) {
+        return false;
+    }
+
+    try {
+        asp_transformItemToFace(clip, sourceBounds, face, 0);
+        clip.filled = false;
+        clip.stroked = false;
+        clip.zOrder(ZOrderMethod.BRINGTOFRONT);
+        clip.clipping = true;
+        group.clipped = true;
+        return true;
+    } catch (e) {
+        try {
+            group.clipped = false;
+        } catch (groupErr) {}
+        try {
+            clip.remove();
+        } catch (clipErr) {}
+    }
+
+    return false;
+}
+
+// Map a duplicated item/group from its current (artboard) coordinates onto
+// `face`, using `srcRect` ([L,T,R,B]) as the SOURCE rectangle. `srcRect` should
+// be the SAME rectangle the silhouette outline is mapped through (the
+// silhouette's own bounds) so the artwork lands registered to the cut shape.
+// Scale-then-reposition (no matrices), robust to AI's resize-anchor quirks.
+function asp_mapItemThroughFrame(item, srcRect, face) {
+    var srcL = srcRect[0];
+    var srcT = srcRect[1];
+    var srcR = srcRect[2];
+    var srcB = srcRect[3];
+    var srcW = Math.abs(srcR - srcL);
+    var srcH = Math.abs(srcT - srcB);
+    if (srcW < 0.0001 || srcH < 0.0001) { return; }
+
+    var faceL = face[0][0];
+    var faceR = face[1][0];
+    var faceTopY = face[0][1];
+    var faceBotY = face[2][1];
+    var faceW = faceR - faceL;
+    var faceH = faceTopY - faceBotY;
+
+    var rx = faceW / srcW;
+    var ry = faceH / srcH;
+
+    var gb = asp_itemBoundsRect(item); // pre-resize [L,T,R,B]
+    if (!gb) { return; }
+    var gl = gb[0];
+    var gt = gb[1];
+
+    try {
+        item.resize(rx * 100, ry * 100, true, true, true, true, 100, Transformation.TOPLEFT);
+    } catch (e) {
+        try { item.resize(rx * 100, ry * 100); } catch (e2) {}
+    }
+
+    var nb = asp_itemBoundsRect(item); // post-resize [L,T,R,B]
+    if (!nb) { return; }
+    // Where srcRect's top-left sits after the same scaling: distance ratios are
+    // preserved regardless of the anchor AI actually used, so measure from the
+    // item's NEW top-left.
+    var fx = nb[0] + (srcL - gl) * rx;
+    var fy = nb[1] + (srcT - gt) * ry;
+    try { item.translate(faceL - fx, faceTopY - fy); } catch (e3) {}
+}
+
+// Duplicate the source artboard/layer artwork (images, text, vectors) onto the
+// front-facing panel, registered to the cut shape and clipped to it. Returns
+// the count of duplicated items (0 if none were found / on failure).
+function asp_drawArtworkOnFace(doc, parentGroup, data, sourceMode, frame, face, opacity, silhouette) {
+    var selectBounds = asp_sourceBoundsForLayer(doc, data, sourceMode);
+    if (!selectBounds) { return 0; }
+
+    // Register to the silhouette's OWN bounds (what the drawn outline uses);
+    // fall back to the passed frame when there's no silhouette.
+    var srcRect = silhouette ? (asp_itemBoundsRect(silhouette) || frame) : frame;
+    if (!srcRect) { return 0; }
+
+    var group = parentGroup.groupItems.add();
+    var duplicated = 0;
+    var i;
+
+    if (sourceMode === "layers") {
+        var sourceLayer = doc.layers[Number(data.sourceRef) - 1];
+        if (!sourceLayer) { group.remove(); return 0; }
+        duplicated = asp_duplicateLayerItems(sourceLayer, group, silhouette);
+    } else {
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            duplicated += asp_duplicateArtboardItem(doc.pageItems[i], group, selectBounds, silhouette);
+        }
+    }
+
+    if (duplicated < 1) { group.remove(); return 0; }
+
+    asp_mapItemThroughFrame(group, srcRect, face);
+    try { group.opacity = opacity; } catch (opErr) {}
+
+    if (silhouette && ASP_ART_CLIP_TO_SHAPE) {
+        var clip = asp_duplicatePathLike(silhouette, group);
+        if (clip) {
+            var clipped = false;
+            try {
+                asp_transformItemToFace(clip, srcRect, face, 0);
+                // A clipping mask paints nothing of its own; remove any source
+                // fill/stroke (deep, in case the cutline is a compound path).
+                asp_applyStrokeDeep(clip, null, 0);
+                try { clip.filled = false; } catch (fErr) {}
+                // The mask must be the FRONTMOST item in the group.
+                clip.move(group, ElementPlacement.PLACEATBEGINNING);
+                clip.clipping = true;
+                group.clipped = true;
+                clipped = true;
+            } catch (clipErr) {
+                clipped = false;
+            }
+            // If clipping failed, leave the art unclipped (visible, slightly
+            // overflowing) rather than risk a blank face.
+            if (!clipped) {
+                try { group.clipped = false; } catch (gErr) {}
+                try { clip.remove(); } catch (cErr) {}
+            }
+        }
+    }
+
+    return duplicated;
+}
+
+function asp_duplicateLayerItems(sourceLayer, group, skipItem) {
+    var count = 0;
+    var i;
+
+    for (i = 0; i < sourceLayer.pageItems.length; i += 1) {
+        count += asp_duplicateItem(sourceLayer.pageItems[i], group, skipItem);
+    }
+
+    return count;
+}
+
+function asp_duplicateArtboardItem(item, group, artboardRect, skipItem) {
+    if (!asp_isRenderableSourceItem(item)) {
+        return 0;
+    }
+
+    try {
+        if (!asp_boundsTouchRect(item.visibleBounds, artboardRect)) {
+            return 0;
+        }
+    } catch (e) {
+        return 0;
+    }
+
+    return asp_duplicateItem(item, group, skipItem);
+}
+
+function asp_duplicateItem(item, group, skipItem) {
+    if (!asp_isRenderableSourceItem(item)) {
+        return 0;
+    }
+
+    if (asp_isSilhouetteGuideItem(item)) {
+        return 0;
+    }
+
+    // Skip the item being used as THIS sheet's cut shape -- we already draw the
+    // substrate panel from it, and its fill would otherwise occlude artwork that
+    // sits behind it in the source z-order.
+    if (skipItem && asp_isSameItem(item, skipItem)) {
+        return 0;
+    }
+
+    try {
+        item.duplicate(group, ElementPlacement.PLACEATEND);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+}
+
+// Best-effort identity test for two Illustrator page items: reference equality,
+// then uuid, then a typename + geometric-bounds match as a fallback.
+function asp_isSameItem(a, b) {
+    if (!a || !b) { return false; }
+    try { if (a === b) { return true; } } catch (eqErr) {}
+    try {
+        if (a.uuid && b.uuid) { return a.uuid === b.uuid; }
+    } catch (uuidErr) {}
+    try {
+        if (a.typename !== b.typename) { return false; }
+        var ba = a.geometricBounds;
+        var bb = b.geometricBounds;
+        var tol = 0.01;
+        return Math.abs(ba[0] - bb[0]) < tol && Math.abs(ba[1] - bb[1]) < tol &&
+               Math.abs(ba[2] - bb[2]) < tol && Math.abs(ba[3] - bb[3]) < tol;
+    } catch (geomErr) {}
+    return false;
+}
+
+function asp_isRenderableSourceItem(item) {
+    try {
+        if (!item || item.hidden || item.locked) {
+            return false;
+        }
+        if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) {
+            return false;
+        }
+        if (item.guides) {
+            return false;
+        }
+    } catch (e) {
+        return false;
+    }
+
+    return true;
+}
+
+function asp_sourceBoundsForLayer(doc, data, sourceMode) {
+    if (sourceMode === "layers") {
+        return asp_rectArrayFromObject(data.bounds) || doc.artboards[0].artboardRect;
+    }
+
+    return asp_rectArrayFromObject(data.bounds);
+}
+
+// Returns { item, shape, via, reason }:
+//   item   - the chosen silhouette path (or null)
+//   shape  - "cutline" | "largest" | "rectangle"
+//   via    - human-readable origin (e.g. "layer 'cutline'", "largest closed path")
+//   reason - explanation, especially when it falls back to rectangle
+//
+// Detection priority, per requirement:
+//   1. A closed path on/under a layer (or sublayer) whose name matches a cutline
+//      keyword (cutline/outline/shape/profile/cut). The PATH ITSELF MAY BE
+//      UNNAMED — the layer/sublayer name is the signal.
+//   2. A closed path that is itself named with a cutline keyword.
+//   3. Largest closed path on the source layer/artboard (fallback).
+//   4. Nothing -> caller draws a plain rectangle.
+function asp_findSilhouetteItem(doc, data, sourceMode, sourceBounds) {
+    var stackNumber = Number(data.stackNumber);
+    var numberedMatch = null;   // cutline whose trailing number == this sheet
+    var numberedVia = "";
+    var unnumberedNamed = null; // cutline with a keyword but no number (shared)
+    var unnumberedVia = "";
+    var bestLargest = null;
+    var bestArea = 0;
+    var candidates = [];
+    var sourceLayer = null;
+    var c;
+    var cNum;
+    var i;
+
+    if (!sourceBounds) {
+        return { item: null, shape: "rectangle", via: "none", reason: "no source bounds for this layer" };
+    }
+
+    if (sourceMode === "layers") {
+        sourceLayer = doc.layers[Number(data.sourceRef) - 1];
+        if (!sourceLayer) {
+            return { item: null, shape: "rectangle", via: "none", reason: "source layer not found" };
+        }
+        // Search this sheet's own layer + all its sublayers (closed paths)...
+        asp_collectClosedPaths(sourceLayer, sourceBounds, candidates);
+        // ...and ALSO any cutline/outline-named layer document-wide, since a
+        // dedicated cutline layer holds the outlines for every sheet. Each
+        // outline is matched to its sheet by a trailing number in the name.
+        asp_collectCutlineLayerPaths(doc, sourceBounds, candidates);
+    } else {
+        // Artboard model: search every closed path that falls on this artboard,
+        // wherever it lives (including a shared cutline/outline layer).
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            if (asp_isSilhouetteCandidate(doc.pathItems[i], sourceBounds)) {
+                candidates.push(doc.pathItems[i]);
+            }
+        }
+    }
+
+    for (i = 0; i < candidates.length; i += 1) {
+        c = candidates[i];
+        if (asp_isSilhouetteGuideItem(c)) {
+            cNum = asp_silhouetteNumber(c);
+            if (cNum > 0 && cNum === stackNumber && !numberedMatch) {
+                numberedMatch = c;
+                numberedVia = asp_silhouetteVia(c);
+            } else if (cNum === 0 && !unnumberedNamed) {
+                // A keyword cutline with no number: a shared outline fallback.
+                unnumberedNamed = c;
+                unnumberedVia = asp_silhouetteVia(c);
+            }
+        }
+        if (asp_candidateArea(c) > bestArea) {
+            bestArea = asp_candidateArea(c);
+            bestLargest = c;
+        }
+    }
+
+    if (numberedMatch) {
+        return {
+            item: numberedMatch,
+            shape: "cutline",
+            via: numberedVia + " (#" + stackNumber + ")",
+            reason: "matched numbered cutline to sheet " + stackNumber
+        };
+    }
+    if (unnumberedNamed) {
+        return {
+            item: unnumberedNamed,
+            shape: "cutline",
+            via: unnumberedVia + " (shared)",
+            reason: "no numbered cutline for sheet " + stackNumber + "; using shared cutline"
+        };
+    }
+    if (bestLargest) {
+        return {
+            item: bestLargest,
+            shape: "largest",
+            via: "largest closed path",
+            reason: "no cutline/outline found; using largest closed path"
+        };
+    }
+    return {
+        item: null,
+        shape: "rectangle",
+        via: "none",
+        reason: "no closed path found on this " + (sourceMode === "layers" ? "layer" : "artboard") + "; drew rectangle"
+    };
+}
+
+// Collect closed paths from any top-level layer (and its sublayers) whose name
+// matches a cutline keyword. This lets a single dedicated "cutline" layer hold
+// all sheets' outlines; each is matched to its sheet by a trailing number.
+function asp_collectCutlineLayerPaths(doc, sourceBounds, out) {
+    var i;
+
+    for (i = 0; i < doc.layers.length; i += 1) {
+        try {
+            if (doc.layers[i].name === ASP_PREVIEW_LAYER_NAME) {
+                continue;
+            }
+            if (asp_isNamedSilhouette(doc.layers[i].name)) {
+                asp_collectClosedPaths(doc.layers[i], sourceBounds, out);
+            }
+        } catch (e) {}
+    }
+}
+
+// Trailing number in a cutline's own name or its containing layer's name.
+// "cutline-2", "outline 2", "cut_2", "Cutline 02" -> 2. None -> 0.
+function asp_silhouetteNumber(item) {
+    var n;
+
+    try {
+        n = asp_trailingNumber(item.name);
+        if (n > 0) { return n; }
+    } catch (e) {}
+
+    try {
+        if (item.layer) {
+            n = asp_trailingNumber(item.layer.name);
+            if (n > 0) { return n; }
+        }
+    } catch (layerErr) {}
+
+    return 0;
+}
+
+function asp_trailingNumber(name) {
+    var text = String(name || "");
+    var match = text.match(/(\d+)\s*$/);
+
+    if (match) {
+        return Number(match[1]);
+    }
+
+    return 0;
+}
+
+// Recursively collect closed path candidates from a layer and its sublayers.
+function asp_collectClosedPaths(container, sourceBounds, out) {
+    var i;
+
+    try {
+        for (i = 0; i < container.pathItems.length; i += 1) {
+            if (asp_isSilhouetteCandidate(container.pathItems[i], sourceBounds)) {
+                out.push(container.pathItems[i]);
+            }
+        }
+    } catch (e) {}
+
+    try {
+        for (i = 0; i < container.layers.length; i += 1) {
+            asp_collectClosedPaths(container.layers[i], sourceBounds, out);
+        }
+    } catch (subErr) {}
+}
+
+// Describe where a matched silhouette came from (for diagnostics).
+function asp_silhouetteVia(item) {
+    try {
+        if (asp_isNamedSilhouette(item.name)) {
+            return "path named '" + item.name + "'";
+        }
+    } catch (e) {}
+    try {
+        if (item.layer && asp_isNamedSilhouette(item.layer.name)) {
+            return "layer '" + item.layer.name + "'";
+        }
+    } catch (layerErr) {}
+    return "cutline naming";
+}
+
+function asp_isSilhouetteCandidate(item, sourceBounds) {
+    if (!asp_isRenderableSourceItem(item)) {
+        return false;
+    }
+
+    try {
+        if (!item.closed || item.guides) {
+            return false;
+        }
+        if (!asp_boundsTouchRect(item.visibleBounds, sourceBounds)) {
+            return false;
+        }
+        if (asp_candidateArea(item) < 25) {
+            return false;
+        }
+    } catch (e) {
+        return false;
+    }
+
+    return true;
+}
+
+// Cutline keywords. The convention: name a LAYER or SUBLAYER (preferred, since
+// path items can't be reliably named) one of these, OR name the path itself.
+function asp_isNamedSilhouette(name) {
+    var text = String(name || "").toLowerCase();
+    return text.indexOf("cutline") >= 0 ||
+        text.indexOf("outline") >= 0 ||
+        text.indexOf("profile") >= 0 ||
+        text.indexOf("shape") >= 0 ||
+        text.indexOf("cut") >= 0;
+}
+
+// True if this path is a cutline/outline guide: either it is named with a
+// cutline keyword, or it lives on a layer/sublayer named with one. In
+// Illustrator, pathItem.layer resolves to the nearest containing (sub)layer, so
+// a path on a sublayer named "cutline" is correctly recognized.
+function asp_isSilhouetteGuideItem(item) {
+    try {
+        if (asp_isNamedSilhouette(item.name)) {
+            return true;
+        }
+    } catch (nameErr) {}
+
+    try {
+        if (item.layer && asp_isNamedSilhouette(item.layer.name)) {
+            return true;
+        }
+    } catch (e) {}
+
+    return false;
+}
+
+function asp_candidateArea(item) {
+    try {
+        if (item.area) {
+            return Math.abs(item.area);
+        }
+    } catch (e) {}
+
+    try {
+        var b = item.visibleBounds;
+        return Math.abs((b[2] - b[0]) * (b[1] - b[3]));
+    } catch (boundsErr) {}
+
+    return 0;
+}
+
+// Compact geometry fingerprint of the chosen silhouette, for diagnostics:
+// "WxH, N pts". Two sheets showing the SAME fingerprint means the same path is
+// being drawn for both (a detection/draw bug); DIFFERENT fingerprints mean the
+// shapes are genuinely distinct and any sameness is purely visual/positional.
+function asp_silhouetteFingerprint(item) {
+    if (!item) {
+        return "(none)";
+    }
+
+    var w = 0;
+    var h = 0;
+    var pts = 0;
+
+    try {
+        var b = item.visibleBounds;
+        w = Math.round(Math.abs(b[2] - b[0]));
+        h = Math.round(Math.abs(b[1] - b[3]));
+    } catch (e) {}
+
+    try {
+        if (item.pathPoints) {
+            pts = item.pathPoints.length;
+        }
+    } catch (ptErr) {}
+
+    return String(w) + "x" + String(h) + ", " + String(pts) + " pts";
+}
+
+function asp_duplicatePathLike(item, destination) {
+    try {
+        return item.duplicate(destination, ElementPlacement.PLACEATEND);
+    } catch (e) {}
+
+    return null;
+}
+
+function asp_styleItem(item, fillColor, strokeColor, opacity, strokeWidth) {
+    // Fill + opacity on the item itself (a compound path keeps its holes/winding).
+    try {
+        if (fillColor) {
+            item.filled = true;
+            item.fillColor = fillColor;
+        } else {
+            item.filled = false;
+        }
+    } catch (e) {}
+
+    try {
+        item.opacity = opacity;
+    } catch (opacityErr) {}
+
+    // Stroke must be pushed to EVERY sub-path of a compound path. Setting it only
+    // on the CompoundPathItem does not override the sub-paths' own stroke, so a
+    // duplicated cutline would otherwise keep the source art's heavy black cut
+    // line instead of our thin grey perimeter (or no stroke at all).
+    asp_applyStrokeDeep(item, strokeColor, strokeWidth);
+}
+
+function asp_applyStrokeDeep(item, strokeColor, strokeWidth) {
+    try {
+        if (strokeColor && strokeWidth > 0) {
+            item.stroked = true;
+            item.strokeColor = strokeColor;
+            item.strokeWidth = strokeWidth;
+        } else {
+            item.stroked = false;
+        }
+    } catch (strokeErr) {}
+
+    var tn = "";
+    try { tn = item.typename; } catch (tnErr) {}
+    if (tn === "CompoundPathItem") {
+        var pi = null;
+        var k;
+        try { pi = item.pathItems; } catch (piErr) {}
+        if (pi) {
+            for (k = 0; k < pi.length; k += 1) {
+                asp_applyStrokeDeep(pi[k], strokeColor, strokeWidth);
+            }
+        }
+    }
+}
+
+// An item's own geometric bounds as [left, top, right, bottom], in the same
+// coordinate convention the face matrix expects (top > bottom in AI's Y-up
+// document space). Prefers geometricBounds (ignores stroke); falls back to
+// visibleBounds. Returns null if unavailable.
+function asp_itemBoundsRect(item) {
+    var b;
+    try {
+        b = item.geometricBounds;
+    } catch (e1) {
+        try {
+            b = item.visibleBounds;
+        } catch (e2) {
+            return null;
+        }
+    }
+    if (!b || typeof b.length === "undefined" || b.length < 4) {
+        return null;
+    }
+    // AI geometricBounds = [left, top, right, bottom].
+    return [b[0], b[1], b[2], b[3]];
+}
+
+function asp_rectArrayFromObject(bounds) {
+    if (!bounds) {
+        return null;
+    }
+
+    if (typeof bounds.length !== "undefined") {
+        return bounds;
+    }
+
+    return [bounds.left, bounds.top, bounds.right, bounds.bottom];
+}
+
+// Same scale-then-reposition approach as asp_transformItemToFace, for groups.
+function asp_transformGroupToFace(group, sourceBounds, face) {
+    asp_transformItemToFace(group, sourceBounds, face, 0);
+}
+
+// Place a duplicated item onto the target face by SCALE-THEN-REPOSITION, which
+// is independent of Illustrator's transform-anchor quirks (matrix TX/TY were
+// being discarded by the anchor, leaving pieces near their source artboards).
+//   face = [[L,topY],[R,topY],[R,botY],[L,botY]] in AI doc coords (topY > botY).
+// 1) non-uniformly resize the item to the face's width/height,
+// 2) read its real geometricBounds and translate its top-left to the face's
+//    top-left so it lands exactly on the face.
+function asp_transformItemToFace(item, sourceBounds, face, yOffset) {
+    var faceL = face[0][0];
+    var faceR = face[1][0];
+    var faceTopY = face[0][1];
+    var faceBotY = face[2][1];
+    var faceW = faceR - faceL;
+    var faceH = faceTopY - faceBotY;
+
+    var b = asp_itemBoundsRect(item); // [left, top, right, bottom]
+    if (!b) { return; }
+    var curW = Math.abs(b[2] - b[0]);
+    var curH = Math.abs(b[1] - b[3]);
+    if (curW < 0.0001 || curH < 0.0001) { return; }
+
+    var sx = (faceW / curW) * 100;  // resize() percentages
+    var sy = (faceH / curH) * 100;
+    try {
+        item.resize(sx, sy, true, true, true, true, 100, Transformation.TOPLEFT);
+    } catch (e) {
+        try { item.resize(sx, sy); } catch (e2) {}
+    }
+
+    // After resizing, move the (now correctly sized) item so its top-left
+    // corner sits on the face's top-left corner.
+    var nb = asp_itemBoundsRect(item);
+    if (nb) {
+        var dx = faceL - nb[0];
+        var dy = faceTopY - nb[1];
+        try { item.translate(dx, dy + (yOffset || 0)); } catch (e3) {}
+    }
+}
+
+function asp_faceMatrix(sourceBounds, face) {
+    var left = sourceBounds[0];
+    var top = sourceBounds[1];
+    var right = sourceBounds[2];
+    var bottom = sourceBounds[3];
+    var width = right - left;
+    var height = bottom - top;
+    var matrix = app.getIdentityMatrix();
+
+    if (Math.abs(width) < 0.0001 || Math.abs(height) < 0.0001) {
+        return matrix;
+    }
+
+    matrix.mValueA = (face[1][0] - face[0][0]) / width;
+    matrix.mValueB = (face[1][1] - face[0][1]) / width;
+    matrix.mValueC = (face[3][0] - face[0][0]) / height;
+    matrix.mValueD = (face[3][1] - face[0][1]) / height;
+    matrix.mValueTX = face[0][0] - (matrix.mValueA * left) - (matrix.mValueC * top);
+    matrix.mValueTY = face[0][1] - (matrix.mValueB * left) - (matrix.mValueD * top);
+
+    return matrix;
+}
+
+function asp_drawLegend(layer, artRect, layers, diagnostics) {
+    var x = artRect[0] + 500;
+    var y = artRect[1] - 110;
+    var i;
+    var shapeText;
+    var shapeColor;
+    var d;
+
+    asp_addText(layer, "Stack order", x, y + 24, 12, asp_rgb(236, 236, 236));
+    asp_addText(layer, "Bottom to top", x, y + 8, 9, asp_rgb(155, 155, 155));
+
+    for (i = 0; i < layers.length; i += 1) {
+        var row = layers[i];
+        var yy = y - (i * 42);
+        d = (diagnostics && diagnostics[i]) ? diagnostics[i] : null;
+        asp_rect(layer, x, yy, 18, 18, asp_substrateColor(row.substrate), asp_rgb(90, 90, 90), asp_substrateOpacity(row.substrate));
+        asp_addText(layer, String(i + 1) + ". " + row.name, x + 26, yy + 2, 8, asp_rgb(225, 225, 225));
+        asp_addText(layer, asp_fraction(row.thickness) + ", " + row.substrate, x + 26, yy - 11, 7, asp_rgb(155, 155, 155));
+
+        if (d) {
+            if (d.shape === "cutline") {
+                shapeText = "shape: cutline (" + d.via + ")";
+                shapeColor = asp_rgb(120, 205, 140);
+            } else if (d.shape === "largest") {
+                shapeText = "shape: largest closed path (no cutline)";
+                shapeColor = asp_rgb(220, 190, 120);
+            } else {
+                shapeText = "shape: rectangle fallback";
+                shapeColor = asp_rgb(225, 140, 130);
+            }
+            asp_addText(layer, shapeText, x + 26, yy - 22, 7, shapeColor);
+            var artCountText = "art on face: " + (typeof d.artItems === "number" ? d.artItems : 0) + " item(s)";
+            var artCountColor = (d.artItems > 0) ? asp_rgb(120, 205, 140) : asp_rgb(225, 140, 130);
+            asp_addText(layer, artCountText, x + 26, yy - 32, 7, artCountColor);
+        }
+    }
+}
+
+// Info box: per-sheet finished size (from the cut shape) + every spot and CMYK
+// color used in that sheet's source artwork, each with a swatch. The cut-line
+// spot (e.g. CutContour) is guaranteed to appear and is flagged as the cut line.
+function asp_drawInfoBox(doc, layer, artRect, stack, rowFrames, rowFounds) {
+    var layers = stack.layers || [];
+    var x = artRect[0] + 500;
+    // Start below the legend (legend grows downward from artRect[1]-110 by 42/row).
+    var y = (artRect[1] - 110) - (layers.length * 42) - 24;
+    var cutHi = asp_rgb(235, 150, 90);
+    var i;
+    var j;
+
+    asp_addText(layer, "Specs (per sheet)", x, y, 12, asp_rgb(236, 236, 236));
+    y -= 22;
+
+    for (i = 0; i < layers.length; i += 1) {
+        var frame = rowFrames[i] || layers[i].bounds;
+        var wpt = frame ? Math.abs(frame[2] - frame[0]) : 0;
+        var hpt = frame ? Math.abs(frame[1] - frame[3]) : 0;
+        var win = wpt / 72;
+        var hin = hpt / 72;
+
+        asp_addText(layer, String(i + 1) + ". " + layers[i].name, x, y, 9, asp_rgb(225, 225, 225));
+        y -= 13;
+        asp_addText(
+            layer,
+            "size: " + asp_fmtIn(win) + " x " + asp_fmtIn(hin) + " in  (" +
+                Math.round(win * 25.4) + " x " + Math.round(hin * 25.4) + " mm)",
+            x, y, 7, asp_rgb(170, 170, 170)
+        );
+        y -= 15;
+
+        // Identify the cut color from the detected cut shape, then total the
+        // linear length of every path using that cut color on this sheet.
+        var silh = (rowFounds && rowFounds[i]) ? rowFounds[i].item : null;
+        var cut = asp_silhouetteCutColor(silh);
+        var cutKey = cut ? asp_colorKey(cut) : null;
+
+        if (cut) {
+            var cutLenPt = asp_collectCutLengthPt(doc, layers[i], stack.source, cutKey);
+            if (cutLenPt > 0) {
+                var cin = cutLenPt / 72;
+                asp_addText(
+                    layer,
+                    "cut length: " + asp_fmtIn(cin) + " in  (" + Math.round(cin * 25.4) + " mm)",
+                    x, y, 7, cutHi
+                );
+                y -= 15;
+            }
+        }
+
+        var colors = asp_collectSheetColors(doc, layers[i], stack.source);
+
+        // Make sure the detected cut shape's own color is listed (in case the
+        // cutline path was skipped, e.g. it is a guide).
+        if (cut) { asp_ensureColorPresent(cut, colors); }
+
+        var drew = 0;
+
+        for (j = 0; j < colors.spots.length && j < 24; j += 1) {
+            var sp = colors.spots[j];
+            var spIsCut = (cutKey === asp_colorKey({ kind: "spot", name: sp.name })) || asp_isCutSpotName(sp.name);
+            asp_rect(layer, x, y, 12, 12, asp_swatchColor(sp, true), asp_rgb(90, 90, 90), 100);
+            asp_addText(
+                layer,
+                "Spot: " + sp.name + "  (" + asp_cmykLabel(sp) + ")" + (spIsCut ? "   — CUT LINE" : ""),
+                x + 18, y - 1, 7, spIsCut ? cutHi : asp_rgb(205, 205, 205)
+            );
+            y -= 16;
+            drew += 1;
+        }
+        for (j = 0; j < colors.process.length && j < 24; j += 1) {
+            var pc = colors.process[j];
+            var pcIsCut = (cutKey === asp_colorKey({ kind: "process", c: pc.c, m: pc.m, y: pc.y, k: pc.k }));
+            asp_rect(layer, x, y, 12, 12, asp_swatchColor(pc, false), asp_rgb(90, 90, 90), 100);
+            asp_addText(
+                layer,
+                "CMYK: " + asp_cmykLabel(pc) + (pcIsCut ? "   — CUT LINE" : ""),
+                x + 18, y - 1, 7, pcIsCut ? cutHi : asp_rgb(205, 205, 205)
+            );
+            y -= 16;
+            drew += 1;
+        }
+        if (drew === 0) {
+            asp_addText(layer, "(no spot / CMYK colors found)", x, y, 7, asp_rgb(150, 150, 150));
+            y -= 16;
+        }
+        y -= 8;
+    }
+}
+
+// True for spot names that denote a cut/score/contour path (CutContour, Thru-cut,
+// Kiss Cut, perf, crease, score, cut line, etc.).
+function asp_isCutSpotName(name) {
+    var t = String(name || "").toLowerCase();
+    return t.indexOf("cutcontour") >= 0 ||
+        t.indexOf("cut contour") >= 0 ||
+        t.indexOf("contour") >= 0 ||
+        t.indexOf("thru-cut") >= 0 || t.indexOf("thru cut") >= 0 ||
+        t.indexOf("through cut") >= 0 ||
+        t.indexOf("kiss") >= 0 ||
+        t.indexOf("cut line") >= 0 || t.indexOf("cutline") >= 0 ||
+        t.indexOf("perf") >= 0 ||
+        t.indexOf("crease") >= 0 ||
+        t.indexOf("score") >= 0;
+}
+
+// Read the cut shape's own color (prefer stroke, then fill; drills into a
+// compound path's first sub-path). Returns a color entry or null.
+function asp_silhouetteCutColor(item) {
+    if (!item) { return null; }
+    var col = null;
+    try { if (item.stroked) { col = item.strokeColor; } } catch (e) {}
+    if (asp_isNoColor(col)) {
+        try { if (item.filled) { col = item.fillColor; } } catch (e2) {}
+    }
+    if (asp_isNoColor(col)) {
+        var tn = "";
+        try { tn = item.typename; } catch (e3) {}
+        if (tn === "CompoundPathItem") {
+            try {
+                var sub = item.pathItems[0];
+                if (sub.stroked) { col = sub.strokeColor; }
+                else if (sub.filled) { col = sub.fillColor; }
+            } catch (e4) {}
+        }
+    }
+    return asp_isNoColor(col) ? null : asp_colorEntry(col);
+}
+
+function asp_isNoColor(color) {
+    if (!color) { return true; }
+    try { return color.typename === "NoColor"; } catch (e) { return true; }
+}
+
+// Normalize any color object into a list entry, or null for non-swatchable ones.
+function asp_colorEntry(color) {
+    if (!color) { return null; }
+    var tn = "";
+    try { tn = color.typename; } catch (e) { return null; }
+
+    if (tn === "SpotColor") {
+        var name = "";
+        var spot = null;
+        var c = 0, m = 0, y = 0, k = 0;
+        try { spot = color.spot; name = String(color.spot.name); } catch (e1) {}
+        try {
+            var sc = color.spot.color;
+            if (sc && sc.typename === "CMYKColor") { c = sc.cyan; m = sc.magenta; y = sc.yellow; k = sc.black; }
+            else if (sc && sc.typename === "RGBColor") {
+                var rc = asp_rgbToCmyk(sc.red, sc.green, sc.blue);
+                c = rc[0]; m = rc[1]; y = rc[2]; k = rc[3];
+            }
+        } catch (e2) {}
+        return { kind: "spot", name: (name || "Spot"), c: c, m: m, y: y, k: k, spot: spot };
+    }
+    if (tn === "CMYKColor") { return { kind: "process", c: color.cyan, m: color.magenta, y: color.yellow, k: color.black }; }
+    if (tn === "GrayColor") { return { kind: "process", c: 0, m: 0, y: 0, k: color.gray }; }
+    if (tn === "RGBColor") {
+        var cc = asp_rgbToCmyk(color.red, color.green, color.blue);
+        return { kind: "process", c: cc[0], m: cc[1], y: cc[2], k: cc[3] };
+    }
+    return null;
+}
+
+function asp_colorKey(entry) {
+    if (!entry) { return null; }
+    if (entry.kind === "spot") { return "spot:" + entry.name; }
+    return "proc:" + Math.round(entry.c) + "-" + Math.round(entry.m) + "-" + Math.round(entry.y) + "-" + Math.round(entry.k);
+}
+
+// Sum the linear length (points) of every path on a sheet that is a cut path:
+// stroked/filled with a cut-named spot, or matching the detected cut color key.
+function asp_collectCutLengthPt(doc, layerData, sourceMode, cutKey) {
+    var acc = { len: 0, cutKey: cutKey };
+    var i;
+    if (sourceMode === "layers") {
+        var srcLayer = doc.layers[Number(layerData.sourceRef) - 1];
+        if (srcLayer) {
+            for (i = 0; i < srcLayer.pageItems.length; i += 1) {
+                asp_accumCutLength(srcLayer.pageItems[i], acc);
+            }
+        }
+    } else {
+        var sb = asp_sourceBoundsForLayer(doc, layerData, sourceMode);
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            var it = doc.pageItems[i];
+            try {
+                if (sb && !asp_boundsTouchRect(it.visibleBounds, sb)) { continue; }
+            } catch (e) { continue; }
+            asp_accumCutLength(it, acc);
+        }
+    }
+    return acc.len;
+}
+
+function asp_accumCutLength(item, acc) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.hidden) { return; } } catch (he) {}
+
+    var k;
+    if (tn === "GroupItem") {
+        try {
+            for (k = 0; k < item.pageItems.length; k += 1) {
+                asp_accumCutLength(item.pageItems[k], acc);
+            }
+        } catch (ge) {}
+        return;
+    }
+    if (tn === "CompoundPathItem") {
+        if (asp_itemIsCut(item, acc.cutKey)) {
+            try {
+                for (k = 0; k < item.pathItems.length; k += 1) {
+                    acc.len += asp_pathItemLengthPt(item.pathItems[k]);
+                }
+            } catch (ce) {}
+        }
+        return;
+    }
+    if (tn === "PathItem") {
+        if (asp_itemIsCut(item, acc.cutKey)) {
+            acc.len += asp_pathItemLengthPt(item);
+        }
+        return;
+    }
+}
+
+// True if the item's stroke or fill is a cut-named spot, or matches cutKey.
+function asp_itemIsCut(item, cutKey) {
+    var entries = [];
+    try { if (item.stroked) { entries.push(asp_colorEntry(item.strokeColor)); } } catch (e1) {}
+    try { if (item.filled) { entries.push(asp_colorEntry(item.fillColor)); } } catch (e2) {}
+    var tn = "";
+    try { tn = item.typename; } catch (e3) {}
+    if (tn === "CompoundPathItem") {
+        try {
+            var sub = item.pathItems[0];
+            if (sub.stroked) { entries.push(asp_colorEntry(sub.strokeColor)); }
+            if (sub.filled) { entries.push(asp_colorEntry(sub.fillColor)); }
+        } catch (e4) {}
+    }
+    var i;
+    for (i = 0; i < entries.length; i += 1) {
+        var e = entries[i];
+        if (!e) { continue; }
+        if (e.kind === "spot" && asp_isCutSpotName(e.name)) { return true; }
+        if (cutKey && asp_colorKey(e) === cutKey) { return true; }
+    }
+    return false;
+}
+
+// Length (points) of one path, summing each segment as a sampled cubic bezier
+// (straight segments fall out as lines). Includes the closing segment if closed.
+function asp_pathItemLengthPt(path) {
+    var pts;
+    try { pts = path.pathPoints; } catch (e) { return 0; }
+    if (!pts || pts.length < 2) { return 0; }
+    var n = pts.length;
+    var segs = path.closed ? n : (n - 1);
+    var len = 0;
+    var i;
+    for (i = 0; i < segs; i += 1) {
+        var a = pts[i];
+        var b = pts[(i + 1) % n];
+        len += asp_bezierLengthPt(a.anchor, a.rightDirection, b.leftDirection, b.anchor);
+    }
+    return len;
+}
+
+function asp_bezierLengthPt(p0, p1, p2, p3) {
+    var steps = 24;
+    var px = p0[0], py = p0[1];
+    var total = 0;
+    var s, t, mt, a, b, c, d, x, y, dx, dy;
+    for (s = 1; s <= steps; s += 1) {
+        t = s / steps;
+        mt = 1 - t;
+        a = mt * mt * mt;
+        b = 3 * mt * mt * t;
+        c = 3 * mt * t * t;
+        d = t * t * t;
+        x = a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0];
+        y = a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1];
+        dx = x - px; dy = y - py;
+        total += Math.sqrt(dx * dx + dy * dy);
+        px = x; py = y;
+    }
+    return total;
+}
+
+// ---- Preflight ------------------------------------------------------------
+// Runs cut-path-integrity and print-quality checks per sheet (plus a couple of
+// document-level checks) and fills `out` with { sheet, level, msg } entries.
+// level: "fail" | "warn" | "info" | "ok". Returns { errors, warnings }.
+function asp_sheetNames(layers) {
+    var out = [];
+    var i;
+    for (i = 0; i < layers.length; i += 1) {
+        out.push({ number: i + 1, name: String(layers[i].name || ("Sheet " + (i + 1))) });
+    }
+    return out;
+}
+
+function asp_runPreflight(doc, stack, rowFounds, out) {
+    var layers = stack.layers || [];
+    var summary = { errors: 0, warnings: 0 };
+    var docCMYK = true;
+    try { docCMYK = (doc.documentColorSpace === DocumentColorSpace.CMYK); } catch (e) {}
+
+    var i;
+
+    // Document-level.
+    var cutSpots = asp_countCutSpots(doc);
+    if (cutSpots > 1) {
+        out.push({ sheet: 0, level: "warn", msg: "Document has " + cutSpots + " cut-type spot colors (expect one 'CutContour')." });
+        summary.warnings += 1;
+    }
+    if (!docCMYK) {
+        out.push({ sheet: 0, level: "warn", msg: "Document color mode is RGB (print is usually CMYK)." });
+        summary.warnings += 1;
+    }
+
+    for (i = 0; i < layers.length; i += 1) {
+        var rf = rowFounds[i] || {};
+        var silh = rf.item || null;
+        var shape = rf.shape || "rectangle";
+        var cut = asp_silhouetteCutColor(silh);
+        var cutKey = cut ? asp_colorKey(cut) : null;
+        var stats = asp_preflightScan(doc, layers[i], stack.source, cutKey);
+        var startLen = out.length;
+        var sheetNo = i + 1;
+
+        // --- Cut-path integrity ---
+        if (shape !== "cutline") {
+            asp_pfPush(out, summary, sheetNo, "warn",
+                "No named cut path found (using " + (shape === "largest" ? "largest closed path" : "rectangle fallback") + ").");
+        }
+        if (cut && cut.kind === "process") {
+            asp_pfPush(out, summary, sheetNo, "fail", "Cut path uses a CMYK color, not a spot — set a 'CutContour' spot.");
+        } else if (cut && cut.kind === "spot" && String(cut.name).toLowerCase() !== "cutcontour") {
+            asp_pfPush(out, summary, sheetNo, "warn", "Cut spot is '" + cut.name + "' (expected 'CutContour').");
+        }
+        if (stats.cutOpen > 0) {
+            asp_pfPush(out, summary, sheetNo, "fail", stats.cutOpen + " open cut path(s) — cut paths must be closed.");
+        }
+        if (stats.cutFilled > 0) {
+            asp_pfPush(out, summary, sheetNo, "warn", stats.cutFilled + " cut path(s) have a fill (should be stroke only).");
+        }
+        if (stats.cutCount > 0 && stats.cutNoOverprint > 0) {
+            asp_pfPush(out, summary, sheetNo, "warn", "Cut stroke is not set to overprint.");
+        }
+
+        // --- Print quality ---
+        if (stats.missingLink > 0) {
+            asp_pfPush(out, summary, sheetNo, "fail", stats.missingLink + " missing / broken linked image(s).");
+        }
+        if (docCMYK && stats.rgb > 0) {
+            asp_pfPush(out, summary, sheetNo, "warn", stats.rgb + " object(s) use RGB color (document is CMYK).");
+        }
+        if (stats.text > 0) {
+            asp_pfPush(out, summary, sheetNo, "warn", stats.text + " live text object(s) — outline fonts before sending.");
+        }
+        if (stats.image > 0) {
+            out.push({ sheet: sheetNo, level: "info", msg: stats.image + " raster/placed image(s) — verify resolution." });
+        }
+
+        if (out.length === startLen) {
+            out.push({ sheet: sheetNo, level: "ok", msg: "No issues found." });
+        }
+    }
+
+    return summary;
+}
+
+function asp_pfPush(out, summary, sheet, level, msg) {
+    out.push({ sheet: sheet, level: level, msg: msg });
+    if (level === "fail") { summary.errors += 1; }
+    else if (level === "warn") { summary.warnings += 1; }
+}
+
+function asp_countCutSpots(doc) {
+    var n = 0;
+    var i;
+    try {
+        for (i = 0; i < doc.spots.length; i += 1) {
+            if (asp_isCutSpotName(doc.spots[i].name)) { n += 1; }
+        }
+    } catch (e) {}
+    return n;
+}
+
+function asp_preflightScan(doc, layerData, sourceMode, cutKey) {
+    var acc = {
+        cutKey: cutKey,
+        cutCount: 0, cutOpen: 0, cutFilled: 0, cutNoOverprint: 0,
+        rgb: 0, text: 0, image: 0, missingLink: 0
+    };
+    var i;
+    if (sourceMode === "layers") {
+        var srcLayer = doc.layers[Number(layerData.sourceRef) - 1];
+        if (srcLayer) {
+            for (i = 0; i < srcLayer.pageItems.length; i += 1) {
+                asp_preflightAccum(srcLayer.pageItems[i], acc);
+            }
+        }
+    } else {
+        var sb = asp_sourceBoundsForLayer(doc, layerData, sourceMode);
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            var it = doc.pageItems[i];
+            try {
+                if (sb && !asp_boundsTouchRect(it.visibleBounds, sb)) { continue; }
+            } catch (e) { continue; }
+            asp_preflightAccum(it, acc);
+        }
+    }
+    return acc;
+}
+
+function asp_preflightAccum(item, acc) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.hidden) { return; } } catch (he) {}
+
+    var k;
+    if (tn === "GroupItem") {
+        try {
+            for (k = 0; k < item.pageItems.length; k += 1) {
+                asp_preflightAccum(item.pageItems[k], acc);
+            }
+        } catch (ge) {}
+        return;
+    }
+    if (tn === "CompoundPathItem") {
+        if (asp_itemIsCut(item, acc.cutKey)) {
+            acc.cutCount += 1;
+            var cf = false; try { cf = item.filled; } catch (e1) {}
+            if (cf) { acc.cutFilled += 1; }
+            var cop = false; try { cop = item.strokeOverprint; } catch (e2) {}
+            if (!cop) { acc.cutNoOverprint += 1; }
+            try {
+                var anyOpen = false;
+                for (k = 0; k < item.pathItems.length; k += 1) {
+                    if (!item.pathItems[k].closed) { anyOpen = true; }
+                }
+                if (anyOpen) { acc.cutOpen += 1; }
+            } catch (e3) {}
+        }
+        asp_preflightColorCheck(item, acc);
+        return;
+    }
+    if (tn === "PathItem") {
+        if (asp_itemIsCut(item, acc.cutKey)) {
+            acc.cutCount += 1;
+            var pf = false; try { pf = item.filled; } catch (e4) {}
+            if (pf) { acc.cutFilled += 1; }
+            var pop = false; try { pop = item.strokeOverprint; } catch (e5) {}
+            if (!pop) { acc.cutNoOverprint += 1; }
+            var closed = true; try { closed = item.closed; } catch (e6) {}
+            if (!closed) { acc.cutOpen += 1; }
+        }
+        asp_preflightColorCheck(item, acc);
+        return;
+    }
+    if (tn === "TextFrame") {
+        acc.text += 1;
+        return;
+    }
+    if (tn === "RasterItem") {
+        acc.image += 1;
+        return;
+    }
+    if (tn === "PlacedItem") {
+        acc.image += 1;
+        try {
+            var f = item.file;
+            if (!f || !f.exists) { acc.missingLink += 1; }
+        } catch (e7) { acc.missingLink += 1; }
+        return;
+    }
+}
+
+function asp_preflightColorCheck(item, acc) {
+    try { if (item.filled && item.fillColor && item.fillColor.typename === "RGBColor") { acc.rgb += 1; } } catch (e1) {}
+    try { if (item.stroked && item.strokeColor && item.strokeColor.typename === "RGBColor") { acc.rgb += 1; } } catch (e2) {}
+}
+
+// Add an entry to the collected color sets if it isn't already present, putting
+// it at the FRONT so the cut line lists first.
+function asp_ensureColorPresent(entry, result) {
+    if (!entry) { return; }
+    if (entry.kind === "spot") {
+        if (!result.spotKeys[entry.name]) {
+            result.spotKeys[entry.name] = true;
+            result.spots.unshift(entry);
+        }
+    } else {
+        var key = Math.round(entry.c) + "-" + Math.round(entry.m) + "-" + Math.round(entry.y) + "-" + Math.round(entry.k);
+        if (!result.procKeys[key]) {
+            result.procKeys[key] = true;
+            result.process.unshift(entry);
+        }
+    }
+}
+
+function asp_fmtIn(n) {
+    return String(Math.round(n * 100) / 100);
+}
+
+function asp_cmykLabel(e) {
+    return "C" + Math.round(e.c) + " M" + Math.round(e.m) + " Y" + Math.round(e.y) + " K" + Math.round(e.k);
+}
+
+// Build a renderable swatch color: the real spot for spots, else a CMYK color.
+function asp_swatchColor(entry, isSpot) {
+    if (isSpot && entry.spot) {
+        try {
+            var s = new SpotColor();
+            s.spot = entry.spot;
+            s.tint = 100;
+            return s;
+        } catch (e) {}
+    }
+    var c = new CMYKColor();
+    c.cyan = entry.c;
+    c.magenta = entry.m;
+    c.yellow = entry.y;
+    c.black = entry.k;
+    return c;
+}
+
+// Walk a sheet's source artwork and collect unique spot + process colors.
+function asp_collectSheetColors(doc, layerData, sourceMode) {
+    var result = { spots: [], process: [], spotKeys: {}, procKeys: {} };
+    var i;
+    var srcLayer;
+
+    if (sourceMode === "layers") {
+        srcLayer = doc.layers[Number(layerData.sourceRef) - 1];
+        if (srcLayer) {
+            for (i = 0; i < srcLayer.pageItems.length; i += 1) {
+                asp_collectColorsFromItem(srcLayer.pageItems[i], result);
+            }
+        }
+    } else {
+        var sb = asp_sourceBoundsForLayer(doc, layerData, sourceMode);
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            var it = doc.pageItems[i];
+            try {
+                if (sb && !asp_boundsTouchRect(it.visibleBounds, sb)) { continue; }
+            } catch (e) { continue; }
+            asp_collectColorsFromItem(it, result);
+        }
+    }
+
+    return result;
+}
+
+function asp_collectColorsFromItem(item, result) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+
+    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.hidden || item.guides) { return; } } catch (he) {}
+
+    var k;
+    if (tn === "GroupItem") {
+        try {
+            for (k = 0; k < item.pageItems.length; k += 1) {
+                asp_collectColorsFromItem(item.pageItems[k], result);
+            }
+        } catch (ge) {}
+        return;
+    }
+    if (tn === "CompoundPathItem") {
+        try {
+            for (k = 0; k < item.pathItems.length; k += 1) {
+                asp_collectColorsFromItem(item.pathItems[k], result);
+            }
+        } catch (ce) {}
+        return;
+    }
+    if (tn === "PathItem") {
+        try { if (item.filled) { asp_addSwatchColor(item.fillColor, result); } } catch (e1) {}
+        try { if (item.stroked) { asp_addSwatchColor(item.strokeColor, result); } } catch (e2) {}
+        return;
+    }
+    if (tn === "TextFrame") {
+        try { asp_addSwatchColor(item.textRange.characterAttributes.fillColor, result); } catch (te) {}
+        return;
+    }
+    // RasterItem / PlacedItem / other: no spot/CMYK swatch to read.
+}
+
+function asp_addSwatchColor(color, result) {
+    if (!color) { return; }
+    var tn = "";
+    try { tn = color.typename; } catch (e) { return; }
+
+    if (tn === "SpotColor") {
+        var name = "";
+        var spotObj = null;
+        var c = 0, m = 0, y = 0, k = 0;
+        try { spotObj = color.spot; name = String(color.spot.name); } catch (e1) {}
+        try {
+            var sc = color.spot.color;
+            if (sc && sc.typename === "CMYKColor") {
+                c = sc.cyan; m = sc.magenta; y = sc.yellow; k = sc.black;
+            } else if (sc && sc.typename === "RGBColor") {
+                var cc = asp_rgbToCmyk(sc.red, sc.green, sc.blue);
+                c = cc[0]; m = cc[1]; y = cc[2]; k = cc[3];
+            }
+        } catch (e2) {}
+        if (!name) { name = "Spot"; }
+        if (!result.spotKeys[name]) {
+            result.spotKeys[name] = true;
+            result.spots.push({ name: name, c: c, m: m, y: y, k: k, spot: spotObj });
+        }
+    } else if (tn === "CMYKColor") {
+        asp_addProcessColor(color.cyan, color.magenta, color.yellow, color.black, result);
+    } else if (tn === "GrayColor") {
+        asp_addProcessColor(0, 0, 0, color.gray, result);
+    } else if (tn === "RGBColor") {
+        var conv = asp_rgbToCmyk(color.red, color.green, color.blue);
+        asp_addProcessColor(conv[0], conv[1], conv[2], conv[3], result);
+    }
+    // GradientColor / PatternColor / NoColor: skip.
+}
+
+function asp_addProcessColor(c, m, y, k, result) {
+    var key = Math.round(c) + "-" + Math.round(m) + "-" + Math.round(y) + "-" + Math.round(k);
+    if (!result.procKeys[key]) {
+        result.procKeys[key] = true;
+        result.process.push({ c: c, m: m, y: y, k: k });
+    }
+}
+
+function asp_rgbToCmyk(r, g, b) {
+    var rr = r / 255, gg = g / 255, bb = b / 255;
+    var k = 1 - Math.max(rr, gg, bb);
+    if (k >= 1) { return [0, 0, 0, 100]; }
+    var c = (1 - rr - k) / (1 - k);
+    var m = (1 - gg - k) / (1 - k);
+    var y = (1 - bb - k) / (1 - k);
+    return [c * 100, m * 100, y * 100, k * 100];
+}
+
+function asp_poly(layer, points, fillColor, strokeColor, opacity) {
+    var item = layer.pathItems.add();
+    item.setEntirePath(points);
+    item.closed = true;
+    if (fillColor) {
+        item.filled = true;
+        item.fillColor = fillColor;
+    } else {
+        item.filled = false;
+    }
+    if (strokeColor) {
+        item.stroked = true;
+        item.strokeColor = strokeColor;
+        item.strokeWidth = 0.25;
+    } else {
+        item.stroked = false;
+    }
+    item.opacity = opacity;
+    return item;
+}
+
+function asp_rect(layer, left, top, width, height, fillColor, strokeColor, opacity) {
+    var item = layer.pathItems.rectangle(top, left, width, height);
+    item.filled = true;
+    item.fillColor = fillColor;
+    item.stroked = true;
+    item.strokeColor = strokeColor;
+    item.strokeWidth = 0.75;
+    item.opacity = opacity;
+    return item;
+}
+
+function asp_addText(layer, contents, left, top, size, color) {
+    var text = layer.textFrames.add();
+    text.contents = String(contents);
+    text.left = left;
+    text.top = top;
+    text.textRange.characterAttributes.size = size;
+    text.textRange.characterAttributes.fillColor = color;
+    return text;
+}
+
+function asp_substrateColor(substrate) {
+    if (substrate === "frosted") {
+        return asp_rgb(190, 205, 206);
+    }
+    if (substrate === "white") {
+        return asp_rgb(246, 246, 240);
+    }
+    if (substrate === "black") {
+        return asp_rgb(31, 31, 33);
+    }
+    if (substrate === "mirror") {
+        return asp_rgb(186, 190, 193);
+    }
+    return asp_rgb(178, 219, 229);
+}
+
+function asp_substrateOpacity(substrate) {
+    if (substrate === "clear") {
+        return 50;
+    }
+    if (substrate === "frosted") {
+        return 64;
+    }
+    return 100;
+}
+
+function asp_darkenColor(color, factor) {
+    return asp_rgb(
+        Math.round(color.red * factor),
+        Math.round(color.green * factor),
+        Math.round(color.blue * factor)
+    );
+}
+
+function asp_rgb(r, g, b) {
+    var c = new RGBColor();
+    c.red = r;
+    c.green = g;
+    c.blue = b;
+    return c;
+}
+
+function asp_maxLayerValue(layers, field, fallback) {
+    var max = 0;
+    var i;
+
+    for (i = 0; i < layers.length; i += 1) {
+        if (Number(layers[i][field]) > max) {
+            max = Number(layers[i][field]);
+        }
+    }
+
+    return max > 0 ? max : fallback;
+}
+
+function asp_totalThickness(layers) {
+    var total = 0;
+    var i;
+
+    for (i = 0; i < layers.length; i += 1) {
+        total += Number(layers[i].thickness || 0.125);
+    }
+
+    return total;
+}
+
+function asp_fraction(value) {
+    var n = Number(value);
+    if (Math.abs(n - 0.0625) < 0.0001) { return "1/16 in"; }
+    if (Math.abs(n - 0.125) < 0.0001) { return "1/8 in"; }
+    if (Math.abs(n - 0.25) < 0.0001) { return "1/4 in"; }
+    if (Math.abs(n - 0.5) < 0.0001) { return "1/2 in"; }
+    return String(n) + " in";
+}
+
+function asp_previewExportFile(doc, stack) {
+    var baseName = stack.docName || doc.name || "AcrylicStackPreview";
+    baseName = baseName.replace(/\.[^\.]+$/, "");
+    baseName = baseName.replace(/[^A-Za-z0-9_-]+/g, "_");
+    return new File(Folder.desktop.fsName + "/" + baseName + "_AcrylicStackPreview.png");
+}
+
+function asp_scanArtboards(doc) {
+    var out = [];
+    var i;
+
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        var artboard = doc.artboards[i];
+        var rect = artboard.artboardRect;
+        var name = artboard.name || ("Artboard " + String(i + 1));
+        var hints = asp_parseNameHints(name);
+
+        out.push(asp_makeLayer({
+            id: "artboard-" + String(i + 1),
+            index: i,
+            stackNumber: i + 1,
+            name: name,
+            sourceRef: String(i + 1),
+            sourceType: "artboard",
+            widthPt: Math.abs(rect[2] - rect[0]),
+            heightPt: Math.abs(rect[1] - rect[3]),
+            bounds: {
+                left: rect[0],
+                top: rect[1],
+                right: rect[2],
+                bottom: rect[3]
+            },
+            itemCount: asp_countPageItemsOnArtboard(doc, i),
+            visible: true,
+            locked: false,
+            hints: hints
+        }));
+    }
+
+    return out;
+}
+
+function asp_scanLayers(doc) {
+    var out = [];
+    var canvasRect = doc.artboards[0].artboardRect;
+    var stackNumber = 0;
+    var i;
+
+    for (i = 0; i < doc.layers.length; i += 1) {
+        var layer = doc.layers[i];
+        var name = layer.name || ("Layer " + String(i + 1));
+        var hints;
+
+        // Skip the generated preview layer (so re-scan doesn't treat it as a
+        // sheet) and skip top-level guide layers that are themselves a
+        // cutline/outline (they define shape, they are not their own sheet).
+        if (name === ASP_PREVIEW_LAYER_NAME || asp_isNamedSilhouette(name)) {
+            continue;
+        }
+
+        hints = asp_parseNameHints(name);
+        // 1-based position among kept sheets (bottom sheet = doc.layers order).
+        // Used to match a numbered cutline (e.g. "cutline-2") to its sheet.
+        stackNumber += 1;
+
+        out.push(asp_makeLayer({
+            id: "layer-" + String(i + 1),
+            index: i,
+            stackNumber: stackNumber,
+            name: name,
+            sourceRef: String(i + 1),
+            sourceType: "layer",
+            widthPt: Math.abs(canvasRect[2] - canvasRect[0]),
+            heightPt: Math.abs(canvasRect[1] - canvasRect[3]),
+            bounds: {
+                left: canvasRect[0],
+                top: canvasRect[1],
+                right: canvasRect[2],
+                bottom: canvasRect[3]
+            },
+            itemCount: layer.pageItems.length,
+            visible: layer.visible,
+            locked: layer.locked,
+            hints: hints
+        }));
+    }
+
+    return out;
+}
+
+function asp_makeLayer(data) {
+    var hints = data.hints || {};
+    var substrate = hints.substrate || "clear";
+
+    return {
+        id: data.id,
+        index: data.index,
+        stackNumber: data.stackNumber,
+        name: data.name,
+        sourceRef: data.sourceRef,
+        sourceType: data.sourceType,
+        widthPt: data.widthPt,
+        heightPt: data.heightPt,
+        bounds: data.bounds,
+        itemCount: data.itemCount,
+        visible: data.visible,
+        locked: data.locked,
+        thickness: hints.thickness || 0.125,
+        substrate: substrate
+    };
+}
+
+function asp_countPageItemsOnArtboard(doc, artboardIndex) {
+    var rect = doc.artboards[artboardIndex].artboardRect;
+    var count = 0;
+    var i;
+
+    for (i = 0; i < doc.pageItems.length; i += 1) {
+        try {
+            if (asp_boundsTouchRect(doc.pageItems[i].visibleBounds, rect)) {
+                count += 1;
+            }
+        } catch (e) {}
+    }
+
+    return count;
+}
+
+function asp_boundsTouchRect(bounds, rect) {
+    var left = bounds[0];
+    var top = bounds[1];
+    var right = bounds[2];
+    var bottom = bounds[3];
+    var rLeft = rect[0];
+    var rTop = rect[1];
+    var rRight = rect[2];
+    var rBottom = rect[3];
+
+    return !(right < rLeft || left > rRight || bottom > rTop || top < rBottom);
+}
+
+function asp_parseNameHints(name) {
+    var text = String(name).toLowerCase();
+    var out = {};
+
+    if (text.indexOf("1/16") >= 0 || text.indexOf("0.0625") >= 0 || text.indexOf(".0625") >= 0) {
+        out.thickness = 0.0625;
+    } else if (text.indexOf("1/8") >= 0 || text.indexOf("0.125") >= 0 || text.indexOf(".125") >= 0) {
+        out.thickness = 0.125;
+    } else if (text.indexOf("1/4") >= 0 || text.indexOf("0.25") >= 0 || text.indexOf(".25") >= 0) {
+        out.thickness = 0.25;
+    } else if (text.indexOf("1/2") >= 0 || text.indexOf("0.5") >= 0 || text.indexOf(".5") >= 0) {
+        out.thickness = 0.5;
+    }
+
+    if (text.indexOf("frost") >= 0) {
+        out.substrate = "frosted";
+    } else if (text.indexOf("white") >= 0) {
+        out.substrate = "white";
+    } else if (text.indexOf("black") >= 0) {
+        out.substrate = "black";
+    } else if (text.indexOf("mirror") >= 0 || text.indexOf("metal") >= 0) {
+        out.substrate = "mirror";
+    } else if (text.indexOf("clear") >= 0) {
+        out.substrate = "clear";
+    }
+
+    return out;
+}
+
+function asp_nowStamp() {
+    var d = new Date();
+    return d.getFullYear() + "-" +
+        asp_pad2(d.getMonth() + 1) + "-" +
+        asp_pad2(d.getDate()) + " " +
+        asp_pad2(d.getHours()) + ":" +
+        asp_pad2(d.getMinutes()) + ":" +
+        asp_pad2(d.getSeconds());
+}
+
+function asp_pad2(n) {
+    return n < 10 ? "0" + String(n) : String(n);
+}
+
+function asp_jsonSafe(text) {
+    return String(text).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+}

@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# Editor / OS cruft
+*.swp
+*~
+
+# Local-only Claude Code settings (machine-specific permissions)
+.claude/settings.local.json

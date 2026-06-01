@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="panel">
+    <header class="panel-header">
+      <h1>Acrylic Stack Preview</h1>
+      <span class="version">v0.7.0</span>
+    </header>
+
+    <section class="source-bar">
+      <label for="sourceMode">Source</label>
+      <div class="control-row">
+        <select id="sourceMode">
+          <option value="auto">Auto</option>
+          <option value="artboards">Artboards</option>
+          <option value="layers">Layers</option>
+        </select>
+        <button id="scanBtn" class="primary">Scan</button>
+        <button id="pingBtn" title="Test the CEP bridge">Ping</button>
+      </div>
+    </section>
+
+    <section class="stack-panel">
+      <div class="section-head">
+        <h2>Stack</h2>
+        <span id="stackMeta">No scan</span>
+      </div>
+      <div id="stackList" class="stack-list empty">Open a document and scan.</div>
+    </section>
+
+    <section class="view-panel">
+      <h2>View</h2>
+      <label class="check-field">
+        <input id="render3d" type="checkbox" checked />
+        <span>3D acrylic rendering (extruded slabs)</span>
+      </label>
+      <div class="view-grid">
+        <label for="viewMode">Mode</label>
+        <select id="viewMode">
+          <option value="isometric">Isometric</option>
+          <option value="perspective">Perspective</option>
+          <option value="exploded">Exploded</option>
+        </select>
+
+        <label for="viewAngle">Angle</label>
+        <input id="viewAngle" type="number" min="-60" max="60" step="1" value="7" />
+
+        <label for="viewTilt">Tilt</label>
+        <input id="viewTilt" type="number" min="0" max="45" step="1" value="7" />
+      </div>
+      <p class="view-hint">Straight-on product view. Angle = slight left/right rotation; Tilt = how much of the top edge is revealed. Keep both low for a near-front plaque look. Uncheck 3D rendering for a flat, face-on stack with no extruded edges.</p>
+    </section>
+
+    <section class="annot-panel">
+      <h2>Annotations</h2>
+      <label class="check-field">
+        <input id="infoBox" type="checkbox" />
+        <span>Color &amp; size info box (per sheet)</span>
+      </label>
+    </section>
+
+    <section class="shape-panel">
+      <div class="section-head">
+        <h2>Shape detection</h2>
+        <span class="hint-inline">per stack layer</span>
+      </div>
+      <div id="shapeDiag" class="shape-diag empty">Render to see whether each layer used a cutline shape or fell back to a rectangle.</div>
+    </section>
+
+    <section class="preflight-panel">
+      <div class="section-head">
+        <h2>Preflight</h2>
+        <span id="preflightSummary" class="hint-inline">Not run</span>
+      </div>
+      <div id="preflightList" class="preflight-list empty">Render to check cut-path integrity and print quality.</div>
+    </section>
+
+    <section class="actions">
+      <button id="renderBtn" disabled>Render Artboard</button>
+      <button id="exportBtn" disabled>Export PNG</button>
+    </section>
+
+    <section class="status">
+      <div id="statusMsg">Ready.</div>
+    </section>
+  </div>
+
+  <script src="js/CSInterface.js"></script>
+  <script src="js/bridge.js"></script>
+  <script src="js/preflight-view.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
