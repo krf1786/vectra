@@ -4,6 +4,17 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.10.0 nesting / stock-sheet estimate
+
+New Nesting section: stock W/H, gap, and allow-rotation inputs + "Calculate
+nesting". Pulls per-part bounding boxes from asp_usageReport, groups by material
+(can't mix materials on one sheet), and rectangle-packs each group via a
+MaxRects BSSF heuristic (packBin/nestParts in main.js — pure JS, no host change)
+with optional 90° rotation and a gap inflation per part. Reports sheets needed,
+utilization %, and oversized-part count per material + a grand total. Packer
+unit-tested (corner-placement leftovers, rotation rescue, oversized detection
+all verified). One global stock size for now; per-material stock sizes TODO.
+
 ## 2026-06-01 — v0.9.0 fix actions, swatch installer, select, usage report
 
 Four additions, all building on the preflight/material work:

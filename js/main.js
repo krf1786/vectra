@@ -391,6 +391,187 @@
     setStatus(ok ? "Report CSV copied to clipboard." : "Copy failed — select the table manually.", ok ? "success" : "error");
   }
 
+  // --- Nesting (rectangle bin-packing, MaxRects BSSF with optional rotation) ---
+
+  function nestIntersects(a, b) {
+    return !(b.x >= a.x + a.w || b.x + b.w <= a.x || b.y >= a.y + a.h || b.y + b.h <= a.y);
+  }
+
+  function nestSplit(fr, u) {
+    if (!nestIntersects(fr, u)) { return [fr]; }
+    var res = [];
+    if (u.x > fr.x) { res.push({ x: fr.x, y: fr.y, w: u.x - fr.x, h: fr.h }); }
+    if (u.x + u.w < fr.x + fr.w) { res.push({ x: u.x + u.w, y: fr.y, w: (fr.x + fr.w) - (u.x + u.w), h: fr.h }); }
+    if (u.y > fr.y) { res.push({ x: fr.x, y: fr.y, w: fr.w, h: u.y - fr.y }); }
+    if (u.y + u.h < fr.y + fr.h) { res.push({ x: fr.x, y: u.y + u.h, w: fr.w, h: (fr.y + fr.h) - (u.y + u.h) }); }
+    return res;
+  }
+
+  function nestPrune(list) {
+    var out = [];
+    var i;
+    var j;
+    for (i = 0; i < list.length; i += 1) {
+      var a = list[i];
+      if (a.w <= 1e-6 || a.h <= 1e-6) { continue; }
+      var contained = false;
+      for (j = 0; j < list.length; j += 1) {
+        if (i === j) { continue; }
+        var b = list[j];
+        if (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
+          if (!(a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h) || i > j) { contained = true; break; }
+        }
+      }
+      if (!contained) { out.push(a); }
+    }
+    return out;
+  }
+
+  function packBin(parts, W, H, rot) {
+    var free = [{ x: 0, y: 0, w: W, h: H }];
+    var placed = [];
+    var remaining = parts.slice();
+    while (true) {
+      var b1 = Infinity;
+      var b2 = Infinity;
+      var bi = -1;
+      var bx = 0;
+      var by = 0;
+      var brot = false;
+      var i;
+      var f;
+      for (i = 0; i < remaining.length; i += 1) {
+        var p = remaining[i];
+        for (f = 0; f < free.length; f += 1) {
+          var fr = free[f];
+          if (p.w <= fr.w && p.h <= fr.h) {
+            var lh = fr.w - p.w;
+            var lv = fr.h - p.h;
+            var s1 = Math.min(lh, lv);
+            var s2 = Math.max(lh, lv);
+            if (s1 < b1 || (s1 === b1 && s2 < b2)) { b1 = s1; b2 = s2; bi = i; bx = fr.x; by = fr.y; brot = false; }
+          }
+          if (rot && p.h <= fr.w && p.w <= fr.h) {
+            var lh2 = fr.w - p.h;
+            var lv2 = fr.h - p.w;
+            var r1 = Math.min(lh2, lv2);
+            var r2 = Math.max(lh2, lv2);
+            if (r1 < b1 || (r1 === b1 && r2 < b2)) { b1 = r1; b2 = r2; bi = i; bx = fr.x; by = fr.y; brot = true; }
+          }
+        }
+      }
+      if (bi < 0) { break; }
+      var part = remaining[bi];
+      var pw = brot ? part.h : part.w;
+      var ph = brot ? part.w : part.h;
+      var node = { x: bx, y: by, w: pw, h: ph };
+      placed.push(part);
+      remaining.splice(bi, 1);
+      var nf = [];
+      var s;
+      for (f = 0; f < free.length; f += 1) {
+        var sp = nestSplit(free[f], node);
+        for (s = 0; s < sp.length; s += 1) { nf.push(sp[s]); }
+      }
+      free = nestPrune(nf);
+    }
+    return { placed: placed, remaining: remaining };
+  }
+
+  function nestParts(parts, W, H, rot) {
+    var pool = [];
+    var oversized = 0;
+    var i;
+    for (i = 0; i < parts.length; i += 1) {
+      var p = parts[i];
+      var fits = (p.w <= W && p.h <= H) || (rot && p.h <= W && p.w <= H);
+      if (fits) { pool.push(p); } else { oversized += 1; }
+    }
+    var sheets = 0;
+    var guard = 0;
+    while (pool.length && guard < 10000) {
+      guard += 1;
+      var r = packBin(pool, W, H, rot);
+      if (r.placed.length === 0) { break; }
+      sheets += 1;
+      pool = r.remaining;
+    }
+    return { sheets: sheets, oversized: oversized };
+  }
+
+  function handleNesting() {
+    var W = parseFloat($("#stockW").value) || 0;
+    var H = parseFloat($("#stockH").value) || 0;
+    var gap = parseFloat($("#nestGap").value) || 0;
+    var rot = $("#nestRotate").checked;
+    if (W <= 0 || H <= 0) {
+      setStatus("Enter a valid stock sheet size.", "error");
+      return;
+    }
+    setStatus("Calculating nesting...");
+    hostCall("asp_usageReport(\"auto\")", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Nesting failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      renderNesting(data, W, H, gap, rot);
+    });
+  }
+
+  function renderNesting(data, W, H, gap, rot) {
+    var body = $("#nestingBody");
+    var sum = $("#nestingSummary");
+    body.innerHTML = "";
+    body.className = "report-body";
+
+    // Group parts by material.
+    var groups = {};
+    var order = [];
+    var i;
+    for (i = 0; i < data.sheets.length; i += 1) {
+      var s = data.sheets[i];
+      var key = s.material || "(none)";
+      if (!groups[key]) { groups[key] = []; order.push(key); }
+      groups[key].push({ w: s.widthIn + gap, h: s.heightIn + gap, areaIn: s.areaIn });
+    }
+
+    var tbl = document.createElement("table");
+    tbl.className = "report-table";
+    tbl.appendChild(reportRow(["Material", "Parts", "Sheets", "Util %", "Oversized"], true));
+
+    var totalSheets = 0;
+    var totalOversized = 0;
+    for (i = 0; i < order.length; i += 1) {
+      var mat = order[i];
+      var parts = groups[mat];
+      var res = nestParts(parts, W, H, rot);
+      totalSheets += res.sheets;
+      totalOversized += res.oversized;
+
+      var areaSum = 0;
+      var j;
+      for (j = 0; j < parts.length; j += 1) { areaSum += parts[j].areaIn; }
+      var util = res.sheets > 0 ? Math.round((areaSum / (res.sheets * W * H)) * 100) : 0;
+
+      tbl.appendChild(reportRow([mat, parts.length, res.sheets, util + "%", res.oversized || ""], false));
+    }
+    body.appendChild(tbl);
+
+    var note = document.createElement("div");
+    note.className = "report-subhead";
+    note.textContent = "Stock " + W + " x " + H + " in, gap " + gap + " in" + (rot ? ", rotation on" : "") +
+      " — " + totalSheets + " sheet(s) total" + (totalOversized ? (", " + totalOversized + " part(s) too big for stock") : "");
+    body.appendChild(note);
+
+    if (sum) {
+      sum.textContent = totalSheets + " sheet(s)";
+      sum.className = "hint-inline" + (totalOversized ? " pf-sum-fail" : "");
+    }
+    setStatus("Nesting: " + totalSheets + " stock sheet(s)" +
+      (totalOversized ? (", " + totalOversized + " oversized") : "") + ".",
+      totalOversized ? "error" : "success");
+  }
+
   function renderError(text) {
     var list = $("#stackList");
     list.className = "stack-list empty";
@@ -455,6 +636,7 @@
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
     $("#reportBtn").addEventListener("click", handleReport);
     $("#copyReportBtn").addEventListener("click", handleCopyReport);
+    $("#nestBtn").addEventListener("click", handleNesting);
     if (cs) {
       setStatus("Panel loaded. Loading host script...");
       loadHostScript(null);
