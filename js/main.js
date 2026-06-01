@@ -25,7 +25,7 @@
 
   var bridge = ASPBridge.create({
     onStatus: setStatus,
-    requiredFns: ["asp_ping", "asp_scanDocument", "asp_preflightDocument"]
+    requiredFns: ["asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData"]
   });
   var cs = bridge.cs;
 
@@ -97,6 +97,87 @@
     renderStack(currentStack);
     setStatus("Scanned " + currentStack.layerCount + " " + currentStack.source + ". Running preflight...");
     runPreflight();
+    runColorData();
+  }
+
+  function runColorData() {
+    var mode = $("#sourceMode").value || "auto";
+    withHost(function () {
+      cs.evalScript("asp_sheetColorData(" + quoteScriptString(mode) + ")", receiveColorData);
+    });
+  }
+
+  function receiveColorData(reply) {
+    var data;
+
+    if (!reply || reply === "EvalScript error.") { return; }
+    try {
+      data = JSON.parse(reply);
+    } catch (e) { return; }
+    if (!data.ok || !data.sheets) { return; }
+
+    var i;
+    for (i = 0; i < data.sheets.length; i += 1) {
+      var sheet = data.sheets[i];
+      var row = document.querySelector('.layer-row[data-index="' + (sheet.index - 1) + '"]');
+      if (row) { attachSheetColors(row, sheet); }
+    }
+  }
+
+  // CMYK (0-100) -> "#rrggbb" for an HTML swatch (approximate, for display).
+  function cmykToHex(c, m, y, k) {
+    var f = function (v) {
+      var x = Math.round(255 * (1 - v / 100) * (1 - k / 100));
+      if (x < 0) { x = 0; } else if (x > 255) { x = 255; }
+      var s = x.toString(16);
+      return s.length === 1 ? "0" + s : s;
+    };
+    return "#" + f(c) + f(m) + f(y);
+  }
+
+  function attachSheetColors(row, sheet) {
+    var old = row.querySelector(".sheet-colors");
+    if (old) { row.removeChild(old); }
+
+    var box = document.createElement("div");
+    box.className = "sheet-colors";
+
+    var size = document.createElement("div");
+    size.className = "sheet-size";
+    size.textContent = sheet.widthIn + " x " + sheet.heightIn + " in (" +
+      sheet.widthMm + " x " + sheet.heightMm + " mm)" +
+      (sheet.cutLengthIn > 0 ? "  ·  cut: " + sheet.cutLengthIn + " in" : "");
+    box.appendChild(size);
+
+    if (!sheet.colors || sheet.colors.length === 0) {
+      var none = document.createElement("div");
+      none.className = "swatch-none";
+      none.textContent = "No spot/process colors detected.";
+      box.appendChild(none);
+    } else {
+      var i;
+      for (i = 0; i < sheet.colors.length; i += 1) {
+        var col = sheet.colors[i];
+        var chip = document.createElement("div");
+        chip.className = "swatch-chip" + (col.isCut ? " is-cut" : "");
+
+        var sw = document.createElement("span");
+        sw.className = "swatch";
+        sw.style.backgroundColor = cmykToHex(col.c, col.m, col.y, col.k);
+
+        var label = document.createElement("span");
+        label.className = "swatch-label";
+        var cmyk = "C" + col.c + " M" + col.m + " Y" + col.y + " K" + col.k;
+        var name = col.type === "spot" ? (col.name || "Spot") : "CMYK";
+        label.textContent = name + "  " + cmyk + (col.isCut ? "  — CUT LINE" : "");
+
+        chip.appendChild(sw);
+        chip.appendChild(label);
+        box.appendChild(chip);
+      }
+    }
+
+    row.appendChild(box);
   }
 
   function runPreflight() {

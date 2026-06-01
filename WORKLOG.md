@@ -4,6 +4,18 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.8.1 per-sheet color swatches back in the panel (HTML)
+
+The color swatches that the old render drew via the info box (`asp_drawInfoBox`)
+disappeared when the render was pulled. Restored as native panel UI: new host fn
+`asp_sheetColorData(sourceMode)` returns per-sheet size, cut length, and a
+colors[] list (spot/process, CMYK + isCut flag) with NO drawing — reusing the
+same data helpers the info box used (`asp_collectSheetColors`,
+`asp_silhouetteCutColor`, `asp_collectCutLengthPt`). main.js fetches it after
+scan and injects swatch chips into each sheet row (CMYK→hex for the chip color,
+cut-line color flagged). Styles added in styles.css (`.sheet-colors`,
+`.swatch-chip`, etc.).
+
 ## 2026-06-01 — v0.8.0 pulled 3D render out of the panel
 
 Panel scope narrowed to Scan (stack data: colors, substrate, thickness, sizes)

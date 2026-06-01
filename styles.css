@@ -195,6 +195,55 @@ input {
   min-width: 0;
 }
 
+.sheet-colors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.sheet-size {
+  color: var(--muted);
+  font-size: 10px;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+}
+
+.swatch-none {
+  color: var(--muted);
+  font-size: 10px;
+  font-style: italic;
+}
+
+.swatch-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.swatch-chip .swatch {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}
+
+.swatch-label {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 10px;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swatch-chip.is-cut .swatch-label {
+  color: #f0964a;
+  font-weight: 600;
+}
+
 .check-field {
   display: flex;
   align-items: center;

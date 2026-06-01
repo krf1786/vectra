@@ -250,6 +250,88 @@ function asp_preflightDocument(sourceMode) {
     }
 }
 
+// Per-sheet color + size + cut data, WITHOUT drawing anything. Mirrors what the
+// old render info box drew (asp_drawInfoBox), but returns plain JSON so the
+// panel can show HTML swatches. Each sheet: name, size (in/mm), cut length, and
+// a colors[] list (spot/process) with CMYK and an isCut flag.
+function asp_sheetColorData(sourceMode) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var requested = sourceMode || "auto";
+        var source = asp_chooseSource(doc, requested);
+        var layers = [];
+
+        if (source === "artboards") {
+            layers = asp_scanArtboards(doc);
+        } else if (source === "layers") {
+            layers = asp_scanLayers(doc);
+        } else {
+            return asp_reply({ ok: false, error: "Unsupported source mode: " + requested });
+        }
+
+        var sheets = [];
+        var i;
+        var j;
+
+        for (i = 0; i < layers.length; i += 1) {
+            var rb = asp_sourceBoundsForLayer(doc, layers[i], source);
+            var rf = asp_findSilhouetteItem(doc, layers[i], source, rb);
+            var ownB = rf.item ? asp_itemBoundsRect(rf.item) : null;
+            var frame = ownB || asp_rectArrayFromObject(layers[i].bounds) || rb;
+            var wpt = frame ? Math.abs(frame[2] - frame[0]) : 0;
+            var hpt = frame ? Math.abs(frame[1] - frame[3]) : 0;
+            var win = wpt / 72;
+            var hin = hpt / 72;
+
+            var silh = rf.item;
+            var cut = asp_silhouetteCutColor(silh);
+            var cutKey = cut ? asp_colorKey(cut) : null;
+            var cutLenIn = 0;
+            if (cut) {
+                var cutLenPt = asp_collectCutLengthPt(doc, layers[i], source, cutKey);
+                if (cutLenPt > 0) { cutLenIn = cutLenPt / 72; }
+            }
+
+            var colors = asp_collectSheetColors(doc, layers[i], source);
+            if (cut) { asp_ensureColorPresent(cut, colors); }
+
+            var out = [];
+            for (j = 0; j < colors.spots.length && j < 24; j += 1) {
+                var sp = colors.spots[j];
+                var spIsCut = (cutKey === asp_colorKey({ kind: "spot", name: sp.name })) || asp_isCutSpotName(sp.name);
+                out.push({ type: "spot", name: sp.name, c: Math.round(sp.c), m: Math.round(sp.m), y: Math.round(sp.y), k: Math.round(sp.k), isCut: spIsCut });
+            }
+            for (j = 0; j < colors.process.length && j < 24; j += 1) {
+                var pc = colors.process[j];
+                var pcIsCut = (cutKey === asp_colorKey({ kind: "process", c: pc.c, m: pc.m, y: pc.y, k: pc.k }));
+                out.push({ type: "process", name: "", c: Math.round(pc.c), m: Math.round(pc.m), y: Math.round(pc.y), k: Math.round(pc.k), isCut: pcIsCut });
+            }
+
+            sheets.push({
+                index: i + 1,
+                name: layers[i].name,
+                widthIn: Math.round(win * 100) / 100,
+                heightIn: Math.round(hin * 100) / 100,
+                widthMm: Math.round(win * 25.4),
+                heightMm: Math.round(hin * 25.4),
+                cutLengthIn: Math.round(cutLenIn * 100) / 100,
+                cutLengthMm: Math.round(cutLenIn * 25.4),
+                colors: out
+            });
+        }
+
+        return asp_reply({ ok: true, source: source, layerCount: layers.length, sheets: sheets });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 function asp_chooseSource(doc, requested) {
     var artboardCount = doc.artboards.length;
     var layerCount = doc.layers.length;
