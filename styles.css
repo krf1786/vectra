@@ -244,6 +244,68 @@ input {
   font-weight: 600;
 }
 
+.pf-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+}
+
+.pf-action {
+  padding: 1px 8px;
+  font-size: 10px;
+  line-height: 1.6;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pf-action.pf-fix {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.pf-action.pf-fix:hover { background: var(--accent-hover); }
+
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: 11px;
+}
+
+.report-body.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.report-table th,
+.report-table td {
+  padding: 2px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.report-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.report-subhead {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .check-field {
   display: flex;
   align-items: center;

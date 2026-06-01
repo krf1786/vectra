@@ -4,6 +4,24 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.9.0 fix actions, swatch installer, select, usage report
+
+Four additions, all building on the preflight/material work:
+
+- Preflight FIX actions: findings now carry optional {fix, fixLabel, locate}
+  metadata (asp_pfPush extended). Misnamed/miscased spot -> "Rename" button
+  (asp_renameSpot); wrong CMYK build -> "Fix CMYK" button (asp_setSpotCmyk);
+  non-CutContour cut spot -> "Rename to 'CutContour'". Fix re-runs preflight.
+- SELECT: each spot finding gets a "Select" button -> asp_selectSpotUsers(name)
+  selects every object using that spot on the artboard (asp_itemUsesSpot +
+  recursive collector). preflight-view.render() now takes an optional handlers
+  arg {onFix, onLocate}; standalone preflight panel passes none (backward compat).
+- MATERIALS: "Install / fix material swatches" button -> asp_installMaterialSwatches()
+  adds/updates the canonical material spots (name + CMYK) in doc.spots.
+- USAGE REPORT: "Build report" -> asp_usageReport() returns per-sheet size, bbox
+  area (in²), cut length, and recognized material(s), plus totals by material.
+  Rendered as tables; "Copy CSV" copies via a hidden textarea + execCommand.
+
 ## 2026-06-01 — v0.8.4 preflight also validates spot CMYK builds
 
 Extended ASP_MATERIAL_SPOTS from names to {name,c,m,y,k} with the reference

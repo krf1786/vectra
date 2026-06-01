@@ -354,6 +354,230 @@ function asp_sheetColorData(sourceMode) {
     }
 }
 
+// Find a spot swatch by exact name, or null.
+function asp_findSpotByName(doc, name) {
+    var i;
+    try {
+        for (i = 0; i < doc.spots.length; i += 1) {
+            if (String(doc.spots[i].name) === name) { return doc.spots[i]; }
+        }
+    } catch (e) {}
+    return null;
+}
+
+function asp_makeCmyk(c, m, y, k) {
+    var col = new CMYKColor();
+    col.cyan = Number(c);
+    col.magenta = Number(m);
+    col.yellow = Number(y);
+    col.black = Number(k);
+    return col;
+}
+
+// Add or correct the canonical material spots (those with a CMYK build) in the
+// document's swatch palette. Existing spots are updated to the reference build;
+// missing ones are created as SPOT colorType.
+function asp_installMaterialSwatches() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var added = 0;
+        var updated = 0;
+        var i;
+        for (i = 0; i < ASP_MATERIAL_SPOTS.length; i += 1) {
+            var m = ASP_MATERIAL_SPOTS[i];
+            if (m.c === undefined) { continue; }
+            var existing = asp_findSpotByName(doc, m.name);
+            if (existing) {
+                existing.color = asp_makeCmyk(m.c, m.m, m.y, m.k);
+                updated += 1;
+            } else {
+                var sp = doc.spots.add();
+                sp.name = m.name;
+                try { sp.colorType = ColorModel.SPOT; } catch (eType) {}
+                sp.color = asp_makeCmyk(m.c, m.m, m.y, m.k);
+                added += 1;
+            }
+        }
+        return asp_reply({ ok: true, added: added, updated: updated });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Rename a spot swatch (used by preflight "Fix" for misnamed/miscased spots).
+function asp_renameSpot(fromName, toName) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var sp = asp_findSpotByName(doc, fromName);
+        if (!sp) { return asp_reply({ ok: false, error: "Spot '" + fromName + "' not found." }); }
+        if (asp_findSpotByName(doc, toName)) {
+            return asp_reply({ ok: false, error: "A spot named '" + toName + "' already exists; merge manually." });
+        }
+        sp.name = toName;
+        return asp_reply({ ok: true });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Set a spot swatch's CMYK build (used by preflight "Fix CMYK").
+function asp_setSpotCmyk(name, c, m, y, k) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var sp = asp_findSpotByName(doc, name);
+        if (!sp) { return asp_reply({ ok: false, error: "Spot '" + name + "' not found." }); }
+        sp.color = asp_makeCmyk(c, m, y, k);
+        return asp_reply({ ok: true });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// True if an item's fill or stroke uses the named spot color.
+function asp_itemUsesSpot(item, name) {
+    var f;
+    var s;
+    try { if (item.filled) { f = item.fillColor; if (f && f.typename === "SpotColor" && String(f.spot.name) === name) { return true; } } } catch (e1) {}
+    try { if (item.stroked) { s = item.strokeColor; if (s && s.typename === "SpotColor" && String(s.spot.name) === name) { return true; } } } catch (e2) {}
+    try {
+        if (item.textRange) {
+            var tc = item.textRange.characterAttributes.fillColor;
+            if (tc && tc.typename === "SpotColor" && String(tc.spot.name) === name) { return true; }
+        }
+    } catch (e3) {}
+    return false;
+}
+
+function asp_collectSpotUsers(item, name, hits) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    if (asp_itemUsesSpot(item, name)) { hits.push(item); return; }
+    var k;
+    try {
+        if (tn === "GroupItem") {
+            for (k = 0; k < item.pageItems.length; k += 1) { asp_collectSpotUsers(item.pageItems[k], name, hits); }
+        } else if (tn === "CompoundPathItem") {
+            for (k = 0; k < item.pathItems.length; k += 1) {
+                if (asp_itemUsesSpot(item.pathItems[k], name)) { hits.push(item); return; }
+            }
+        }
+    } catch (e2) {}
+}
+
+// Select every object that uses the named spot color, for "jump to problem".
+function asp_selectSpotUsers(name) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        try { doc.selection = null; } catch (eSel) {}
+        var hits = [];
+        var i;
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            asp_collectSpotUsers(doc.pageItems[i], name, hits);
+        }
+        for (i = 0; i < hits.length; i += 1) {
+            try { hits[i].selected = true; } catch (eHit) {}
+        }
+        try { app.redraw(); } catch (eRed) {}
+        return asp_reply({ ok: true, count: hits.length });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Per-sheet material usage: size, bounding-box area, cut length, and the
+// recognized material spot(s) on that sheet. Plus totals by material. For
+// quoting / costing. No drawing.
+function asp_usageReport(sourceMode) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var requested = sourceMode || "auto";
+        var source = asp_chooseSource(doc, requested);
+        var layers = [];
+        if (source === "artboards") { layers = asp_scanArtboards(doc); }
+        else if (source === "layers") { layers = asp_scanLayers(doc); }
+        else { return asp_reply({ ok: false, error: "Unsupported source mode: " + requested }); }
+
+        var matNames = {};
+        var mi;
+        for (mi = 0; mi < ASP_MATERIAL_SPOTS.length; mi += 1) { matNames[ASP_MATERIAL_SPOTS[mi].name] = true; }
+
+        var sheets = [];
+        var totals = {};
+        var totalsOrder = [];
+        var i;
+        var j;
+        for (i = 0; i < layers.length; i += 1) {
+            var rb = asp_sourceBoundsForLayer(doc, layers[i], source);
+            var rf = asp_findSilhouetteItem(doc, layers[i], source, rb);
+            var ownB = rf.item ? asp_itemBoundsRect(rf.item) : null;
+            var frame = ownB || asp_rectArrayFromObject(layers[i].bounds) || rb;
+            var win = frame ? Math.abs(frame[2] - frame[0]) / 72 : 0;
+            var hin = frame ? Math.abs(frame[1] - frame[3]) / 72 : 0;
+            var areaIn = win * hin;
+
+            var silh = rf.item;
+            var cut = asp_silhouetteCutColor(silh);
+            var cutKey = cut ? asp_colorKey(cut) : null;
+            var cutLenIn = 0;
+            if (cut) {
+                var lp = asp_collectCutLengthPt(doc, layers[i], source, cutKey);
+                if (lp > 0) { cutLenIn = lp / 72; }
+            }
+
+            var colors = asp_collectSheetColors(doc, layers[i], source);
+            var mats = [];
+            for (j = 0; j < colors.spots.length; j += 1) {
+                if (matNames[colors.spots[j].name]) { mats.push(colors.spots[j].name); }
+            }
+
+            var matLabel = mats.length ? mats.join(", ") : "(none)";
+            if (!totals[matLabel]) { totals[matLabel] = { areaIn: 0, count: 0 }; totalsOrder.push(matLabel); }
+            totals[matLabel].areaIn += areaIn;
+            totals[matLabel].count += 1;
+
+            sheets.push({
+                index: i + 1,
+                name: layers[i].name,
+                widthIn: Math.round(win * 100) / 100,
+                heightIn: Math.round(hin * 100) / 100,
+                areaIn: Math.round(areaIn * 100) / 100,
+                cutLengthIn: Math.round(cutLenIn * 100) / 100,
+                material: matLabel
+            });
+        }
+
+        var totalsArr = [];
+        for (i = 0; i < totalsOrder.length; i += 1) {
+            var key = totalsOrder[i];
+            totalsArr.push({ material: key, sheets: totals[key].count, areaIn: Math.round(totals[key].areaIn * 100) / 100 });
+        }
+
+        return asp_reply({ ok: true, source: source, docName: doc.name, sheets: sheets, totals: totalsArr });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 function asp_chooseSource(doc, requested) {
     var artboardCount = doc.artboards.length;
     var layerCount = doc.layers.length;
@@ -1924,7 +2148,12 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
         if (cut && cut.kind === "process") {
             asp_pfPush(out, summary, sheetNo, "fail", "Cut path uses a CMYK color, not a spot — set a 'CutContour' spot.");
         } else if (cut && cut.kind === "spot" && String(cut.name).toLowerCase() !== "cutcontour") {
-            asp_pfPush(out, summary, sheetNo, "warn", "Cut spot is '" + cut.name + "' (expected 'CutContour').");
+            asp_pfPush(out, summary, sheetNo, "warn", "Cut spot is '" + cut.name + "' (expected 'CutContour').",
+                {
+                    fix: { action: "renameSpot", from: cut.name, to: "CutContour" },
+                    fixLabel: "Rename to 'CutContour'",
+                    locate: { kind: "spot", name: cut.name }
+                });
         }
         if (stats.cutOpen > 0) {
             asp_pfPush(out, summary, sheetNo, "fail", stats.cutOpen + " open cut path(s) — cut paths must be closed.");
@@ -1958,8 +2187,15 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
     return summary;
 }
 
-function asp_pfPush(out, summary, sheet, level, msg) {
-    out.push({ sheet: sheet, level: level, msg: msg });
+function asp_pfPush(out, summary, sheet, level, msg, extra) {
+    var item = { sheet: sheet, level: level, msg: msg };
+    if (extra) {
+        var key;
+        for (key in extra) {
+            if (extra.hasOwnProperty(key)) { item[key] = extra[key]; }
+        }
+    }
+    out.push(item);
     if (level === "fail") { summary.errors += 1; }
     else if (level === "warn") { summary.warnings += 1; }
 }
@@ -2072,7 +2308,12 @@ function asp_checkMaterialSpots(doc, out, summary) {
                     if (off) {
                         asp_pfPush(out, summary, 0, "warn",
                             "Spot '" + exact.name + "' build is " + asp_cmykStr(got) +
-                            " but expected " + asp_cmykStr(exact) + ".");
+                            " but expected " + asp_cmykStr(exact) + ".",
+                            {
+                                fix: { action: "setSpotCmyk", name: exact.name, c: exact.c, m: exact.m, y: exact.y, k: exact.k },
+                                fixLabel: "Fix CMYK",
+                                locate: { kind: "spot", name: exact.name }
+                            });
                     }
                 }
             }
@@ -2086,7 +2327,12 @@ function asp_checkMaterialSpots(doc, out, summary) {
         }
         if (ci) {
             asp_pfPush(out, summary, 0, "fail",
-                "Spot color '" + s + "' must be named exactly '" + ci + "' (RasterLink matches names exactly).");
+                "Spot color '" + s + "' must be named exactly '" + ci + "' (RasterLink matches names exactly).",
+                {
+                    fix: { action: "renameSpot", from: s, to: ci },
+                    fixLabel: "Rename",
+                    locate: { kind: "spot", name: s }
+                });
             continue;
         }
 
@@ -2099,7 +2345,12 @@ function asp_checkMaterialSpots(doc, out, summary) {
         }
         if (best && bestD > 0 && bestD <= 2) {
             asp_pfPush(out, summary, 0, "warn",
-                "Spot color '" + s + "' looks like a misspelling of '" + best + "'.");
+                "Spot color '" + s + "' looks like a misspelling of '" + best + "'.",
+                {
+                    fix: { action: "renameSpot", from: s, to: best },
+                    fixLabel: "Rename to '" + best + "'",
+                    locate: { kind: "spot", name: s }
+                });
         }
         // Otherwise: an unrelated spot color, left alone.
     }

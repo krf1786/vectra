@@ -8,7 +8,7 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Acrylic Stack Preview</h1>
-      <span class="version">v0.8.4</span>
+      <span class="version">v0.9.0</span>
     </header>
 
     <section class="source-bar">
@@ -32,6 +32,27 @@
         <span id="preflightSummary" class="hint-inline">Not run</span>
       </div>
       <div id="preflightList" class="preflight-list empty">Scan to check cut-path integrity and print quality.</div>
+    </section>
+
+    <section class="materials-panel">
+      <div class="section-head">
+        <h2>Materials</h2>
+        <span class="hint-inline">swatch library</span>
+      </div>
+      <button id="installSwatchesBtn">Install / fix material swatches</button>
+      <p class="view-hint">Adds the canonical material spot colors (correct names + CMYK) to this document's Swatches, or corrects existing ones.</p>
+    </section>
+
+    <section class="report-panel">
+      <div class="section-head">
+        <h2>Usage report</h2>
+        <span id="reportSummary" class="hint-inline">Not run</span>
+      </div>
+      <div class="control-row">
+        <button id="reportBtn">Build report</button>
+        <button id="copyReportBtn" disabled>Copy CSV</button>
+      </div>
+      <div id="reportBody" class="report-body empty">Build a per-sheet material / area / cut-length summary.</div>
     </section>
 
     <section class="status">

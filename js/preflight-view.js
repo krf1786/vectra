@@ -8,6 +8,9 @@
 (function (global) {
   "use strict";
 
+  // Optional { onFix(fix), onLocate(locate) } supplied by the host panel.
+  var handlers = null;
+
   function setSummary(summaryEl, summary) {
     if (!summaryEl) { return; }
     if (summary.errors > 0) {
@@ -29,6 +32,18 @@
       level === "ok" ? "OK" : "INFO";
   }
 
+  function actionButton(label, cls, onClick) {
+    var btn = document.createElement("button");
+    btn.className = "pf-action " + cls;
+    btn.textContent = label;
+    btn.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+
   function buildRow(it) {
     var row = document.createElement("div");
     row.className = "pf-row pf-" + (it.level || "info");
@@ -43,6 +58,23 @@
 
     row.appendChild(tag);
     row.appendChild(text);
+
+    if (handlers && (it.fix || it.locate)) {
+      var actions = document.createElement("span");
+      actions.className = "pf-actions";
+      if (it.locate && handlers.onLocate) {
+        actions.appendChild(actionButton("Select", "pf-select", function () {
+          handlers.onLocate(it.locate);
+        }));
+      }
+      if (it.fix && handlers.onFix) {
+        actions.appendChild(actionButton(it.fixLabel || "Fix", "pf-fix", function () {
+          handlers.onFix(it.fix);
+        }));
+      }
+      row.appendChild(actions);
+    }
+
     return row;
   }
 
@@ -62,7 +94,8 @@
     return span;
   }
 
-  function render(boxEl, summaryEl, preflight) {
+  function render(boxEl, summaryEl, preflight, actionHandlers) {
+    handlers = actionHandlers || null;
     var items = (preflight && preflight.items) ? preflight.items : [];
     var summary = (preflight && preflight.summary) ? preflight.summary : { errors: 0, warnings: 0 };
     var sheets = (preflight && preflight.sheets) ? preflight.sheets : [];
