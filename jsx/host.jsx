@@ -13,23 +13,26 @@ var ASP_PREVIEW_LAYER_NAME = "Acrylic Stack Preview";
 // kept below, gated on this flag, for when a reliable masking approach is added.
 var ASP_ART_CLIP_TO_SHAPE = false;
 
-// Canonical material / special-color spot names, EXACTLY as RasterLink expects
-// them (RasterLink matches spot colors by name, case- and spelling-sensitive).
-// Preflight checks every spot color in the document against this list and flags
-// wrong casing/spacing (fail) or likely misspellings (warn). Edit this list to
-// match your swatch library. Cut-line spots (CutContour, etc.) are handled
-// separately and are intentionally NOT listed here.
+// Canonical material / special-color spots, EXACTLY as RasterLink expects them
+// (RasterLink matches spot colors by name, case- and spelling-sensitive).
+// Preflight checks every spot color in the document against this list: wrong
+// casing/spacing -> fail, likely misspelling -> warn, and for an exact name
+// match it also verifies the swatch's CMYK build against {c,m,y,k} below (off
+// by more than ASP_CMYK_TOL on any channel -> warn). Omit c/m/y/k to skip the
+// CMYK check for that entry (e.g. "Gloss", which has no reference build).
+// Edit to match your swatch library. Cut-line spots are handled separately.
+var ASP_CMYK_TOL = 1;
 var ASP_MATERIAL_SPOTS = [
-    "Black Gloss",
-    "Black Matt",
-    "Mirror gold gloss",
-    "Mirror gold Matt",
-    "Mirror Silver Gloss",
-    "Mirror Silver Matt",
-    "SC White",
-    "White Gloss",
-    "Gloss",
-    "Acrylic Gold"
+    { name: "Black Gloss",         c: 100, m: 100, y: 79,  k: 58 },
+    { name: "Black Matt",          c: 100, m: 100, y: 100, k: 0  },
+    { name: "Mirror gold gloss",   c: 0,   m: 13,  y: 60,  k: 20 },
+    { name: "Mirror gold Matt",    c: 0,   m: 13,  y: 60,  k: 5  },
+    { name: "Mirror Silver Gloss", c: 0,   m: 0,   y: 0,   k: 35 },
+    { name: "Mirror Silver Matt",  c: 0,   m: 0,   y: 0,   k: 20 },
+    { name: "SC White",            c: 10,  m: 0,   y: 0,   k: 0  },
+    { name: "White Gloss",         c: 0,   m: 10,  y: 0,   k: 0  },
+    { name: "Acrylic Gold",        c: 0,   m: 20,  y: 80,  k: 30 },
+    { name: "Gloss" }
 ];
 
 function asp_ensureJSON() {
@@ -2007,43 +2010,79 @@ function asp_levenshtein(a, b) {
     return prev[n];
 }
 
+// Read a spot swatch's CMYK build (0-100), or null if unreadable.
+function asp_spotCmyk(spotObj) {
+    try {
+        var sc = spotObj.color;
+        if (!sc) { return null; }
+        if (sc.typename === "CMYKColor") { return { c: sc.cyan, m: sc.magenta, y: sc.yellow, k: sc.black }; }
+        if (sc.typename === "GrayColor") { return { c: 0, m: 0, y: 0, k: sc.gray }; }
+        if (sc.typename === "RGBColor") {
+            var t = asp_rgbToCmyk(sc.red, sc.green, sc.blue);
+            return { c: t[0], m: t[1], y: t[2], k: t[3] };
+        }
+    } catch (e) {}
+    return null;
+}
+
+function asp_cmykStr(e) {
+    return "C" + Math.round(e.c) + " M" + Math.round(e.m) + " Y" + Math.round(e.y) + " K" + Math.round(e.k);
+}
+
 // Validate every spot color in the document's swatch palette against the
 // canonical ASP_MATERIAL_SPOTS list. Wrong casing/spacing -> fail; close
-// misspelling (edit distance <= 2) -> warn. Reports which materials are present.
-// Cut-line spots and [Registration] are skipped (handled elsewhere).
+// misspelling (edit distance <= 2) -> warn. For an exact name match, also
+// verifies the swatch's CMYK build against the reference values -> warn on
+// mismatch. Reports which materials are present. Cut-line spots and
+// [Registration] are skipped (handled elsewhere).
 function asp_checkMaterialSpots(doc, out, summary) {
     var present = [];
     var seen = {};
     var i;
     var j;
-    var spotNames = [];
+    var spots = [];
 
     try {
         for (i = 0; i < doc.spots.length; i += 1) {
-            spotNames.push(String(doc.spots[i].name));
+            spots.push(doc.spots[i]);
         }
     } catch (e) {}
 
-    for (i = 0; i < spotNames.length; i += 1) {
-        var s = spotNames[i];
+    for (i = 0; i < spots.length; i += 1) {
+        var spotObj = spots[i];
+        var s = String(spotObj.name);
         var sn = asp_normName(s);
         if (sn === "" || sn === "[registration]") { continue; }
         if (asp_isCutSpotName(s)) { continue; }
 
-        // Exact match -> recognized material, record as present.
+        // Exact match -> recognized material, record as present + check CMYK.
         var exact = null;
         for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
-            if (ASP_MATERIAL_SPOTS[j] === s) { exact = ASP_MATERIAL_SPOTS[j]; break; }
+            if (ASP_MATERIAL_SPOTS[j].name === s) { exact = ASP_MATERIAL_SPOTS[j]; break; }
         }
         if (exact) {
-            if (!seen[exact]) { seen[exact] = true; present.push(exact); }
+            if (!seen[exact.name]) { seen[exact.name] = true; present.push(exact.name); }
+            if (exact.c !== undefined) {
+                var got = asp_spotCmyk(spotObj);
+                if (got) {
+                    var off = Math.abs(Math.round(got.c) - exact.c) > ASP_CMYK_TOL ||
+                        Math.abs(Math.round(got.m) - exact.m) > ASP_CMYK_TOL ||
+                        Math.abs(Math.round(got.y) - exact.y) > ASP_CMYK_TOL ||
+                        Math.abs(Math.round(got.k) - exact.k) > ASP_CMYK_TOL;
+                    if (off) {
+                        asp_pfPush(out, summary, 0, "warn",
+                            "Spot '" + exact.name + "' build is " + asp_cmykStr(got) +
+                            " but expected " + asp_cmykStr(exact) + ".");
+                    }
+                }
+            }
             continue;
         }
 
         // Same name ignoring case/spacing -> wrong casing or spacing.
         var ci = null;
         for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
-            if (asp_normName(ASP_MATERIAL_SPOTS[j]) === sn) { ci = ASP_MATERIAL_SPOTS[j]; break; }
+            if (asp_normName(ASP_MATERIAL_SPOTS[j].name) === sn) { ci = ASP_MATERIAL_SPOTS[j].name; break; }
         }
         if (ci) {
             asp_pfPush(out, summary, 0, "fail",
@@ -2055,8 +2094,8 @@ function asp_checkMaterialSpots(doc, out, summary) {
         var best = null;
         var bestD = 999;
         for (j = 0; j < ASP_MATERIAL_SPOTS.length; j += 1) {
-            var d = asp_levenshtein(sn, asp_normName(ASP_MATERIAL_SPOTS[j]));
-            if (d < bestD) { bestD = d; best = ASP_MATERIAL_SPOTS[j]; }
+            var d = asp_levenshtein(sn, asp_normName(ASP_MATERIAL_SPOTS[j].name));
+            if (d < bestD) { bestD = d; best = ASP_MATERIAL_SPOTS[j].name; }
         }
         if (best && bestD > 0 && bestD <= 2) {
             asp_pfPush(out, summary, 0, "warn",

@@ -4,6 +4,19 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.8.4 preflight also validates spot CMYK builds
+
+Extended ASP_MATERIAL_SPOTS from names to {name,c,m,y,k} with the reference
+builds: Black Gloss C100/100/79/58, Black Matt C100/100/100/0, Mirror gold
+gloss C0/13/60/20, Mirror gold Matt C0/13/60/5, Mirror Silver Gloss C0/0/0/35,
+Mirror Silver Matt C0/0/0/20, SC White C10/0/0/0, White Gloss C0/10/0/0,
+Acrylic Gold C0/20/80/30. (Gloss left name-only — no reference build given.)
+On an exact name match, preflight now reads the swatch's CMYK build via
+asp_spotCmyk() and warns if any channel is off by more than ASP_CMYK_TOL (=1):
+"Spot 'X' build is C.. but expected C..". Note: the sample data shows the CUT
+LINE spot is named "White Gloss copy" (not CutContour) — cut-name expectation
+unchanged pending confirmation.
+
 ## 2026-06-01 — v0.8.3 preflight validates material spot-color names
 
 RasterLink matches spot colors by exact name, so added a doc-level preflight
