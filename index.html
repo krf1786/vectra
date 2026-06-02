@@ -8,7 +8,7 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Vectra</h1>
-      <span class="version">v0.20.0</span>
+      <span class="version">v0.21.0</span>
     </header>
 
     <section class="source-bar">
@@ -32,6 +32,15 @@
         <span id="preflightSummary" class="hint-inline">Not run</span>
       </div>
       <div id="preflightList" class="preflight-list empty">Scan to check cut-path integrity and print quality.</div>
+    </section>
+
+    <section class="output-panel">
+      <div class="section-head">
+        <h2>Output</h2>
+        <span class="hint-inline">per-sheet files</span>
+      </div>
+      <button id="exportSheetsBtn">Export per-sheet PDFs</button>
+      <p class="view-hint">Saves each artboard as its own print-ready PDF (cropped to that sheet) into a "&lt;file&gt; - sheets" folder next to your document, for RasterLink. Save the document first; your working file is left untouched.</p>
     </section>
 
     <section class="fonts-panel">

@@ -800,6 +800,59 @@ function asp_renderAlignmentOverlay(cutOnly) {
     }
 }
 
+function asp_sanitizeFilename(s) {
+    return String(s).replace(/[\/\\:*?"<>|\r\n\t]/g, "-").replace(/^\s+/, "").replace(/\s+$/, "");
+}
+
+function asp_pad2(n) { return n < 10 ? "0" + n : String(n); }
+
+// Export each artboard as its own print-ready PDF (cropped to that artboard)
+// into a "<docname> - sheets" folder beside the document, for RasterLink
+// handoff. Non-destructive: after writing the PDFs it re-saves the working .ai
+// so the open document is unchanged (no close/reopen). Requires a saved doc.
+function asp_exportPerSheet() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        if (!doc.saved) {
+            return asp_reply({ ok: false, error: "Save your document (Ctrl/Cmd+S) before exporting per-sheet files." });
+        }
+        var origFile = doc.fullName;
+        if (!origFile || !origFile.exists) {
+            return asp_reply({ ok: false, error: "Save the document to a folder first." });
+        }
+
+        var baseName = String(doc.name).replace(/\.[^.]+$/, "");
+        var outFolder = new Folder(origFile.parent.fsName + "/" + baseName + " - sheets");
+        if (!outFolder.exists) { outFolder.create(); }
+
+        var n = doc.artboards.length;
+        var opts = new PDFSaveOptions();
+        try { opts.viewAfterSaving = false; } catch (eV) {}
+
+        var files = [];
+        var i;
+        for (i = 0; i < n; i += 1) {
+            opts.artboardRange = String(i + 1);
+            var abName = asp_sanitizeFilename(String(doc.artboards[i].name));
+            if (!abName) { abName = "Sheet-" + (i + 1); }
+            var f = new File(outFolder.fsName + "/" + asp_pad2(i + 1) + "_" + abName + ".pdf");
+            doc.saveAs(f, opts);
+            files.push(f.name);
+        }
+
+        // Restore the .ai association so the working doc is untouched.
+        doc.saveAs(origFile, new IllustratorSaveOptions());
+
+        return asp_reply({ ok: true, folder: outFolder.fsName, count: n, files: files });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Count clipping-mask groups in the document (groupItems includes nested).
 function asp_countClippedGroups(doc) {
     var n = 0;

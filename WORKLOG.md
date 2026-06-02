@@ -15,6 +15,15 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.21.0 export per-sheet PDFs
+
+New Output section + asp_exportPerSheet(): saves each artboard as its own
+print-ready PDF (PDFSaveOptions.artboardRange, cropped to the sheet) into a
+"<docname> - sheets" folder beside the document, for RasterLink handoff.
+Non-destructive: re-saves the working .ai afterward (no close/reopen). Requires
+a saved doc (guards on doc.saved + fullName.exists). Helpers asp_sanitizeFilename,
+asp_pad2.
+
 ## 2026-06-02 — v0.20.0 match Illustrator UI theme
 
 New js/theme.js reads appSkinInfo.panelBackgroundColor via CSInterface and sets

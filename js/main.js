@@ -29,7 +29,8 @@
       "asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData",
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
-      "asp_releaseAllClipMasks", "asp_getMissingFonts", "asp_fixOverprint"
+      "asp_releaseAllClipMasks", "asp_getMissingFonts", "asp_fixOverprint",
+      "asp_exportPerSheet"
     ]
   });
   var cs = bridge.cs;
@@ -374,6 +375,17 @@
       row.appendChild(btns);
       box.appendChild(row);
     }
+  }
+
+  function handleExportSheets() {
+    setStatus("Exporting per-sheet PDFs...");
+    hostCall("asp_exportPerSheet()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Export failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Exported " + data.count + " PDF(s) to: " + data.folder, "success");
+    });
   }
 
   function handleReleaseMasks() {
@@ -817,6 +829,7 @@
 
     $("#pingBtn").addEventListener("click", handlePing);
     $("#scanBtn").addEventListener("click", handleScan);
+    $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
     $("#checkFontsBtn").addEventListener("click", handleCheckFonts);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
     $("#alignBtn").addEventListener("click", handleAlign);
