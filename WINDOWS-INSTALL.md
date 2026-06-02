@@ -4,23 +4,27 @@ You received a file named **`vectra.zxp`**. That's the whole plugin in one
 signed package. Install it with a free installer — no folder hunting, no
 registry edits.
 
-## Steps
+## Easiest: run the installer script (no extra tools)
 
-1. **Download a ZXP installer** (either works, both free):
-   - **ZXP/UXP Installer** — https://aescripts.com/learn/zxp-installer/  (or search "ZXP Installer")
-   - or **Anastasiy's Extension Manager** — https://install.anastasiy.com/
+1. Put **`install-windows.bat`** in the **same folder** as **`vectra.zxp`**.
+2. **Double-click `install-windows.bat`.** It installs Vectra for your user and
+   enables the setting Illustrator needs. (No admin rights required. If Windows
+   SmartScreen warns about the .bat, choose "More info → Run anyway".)
+3. **Quit and reopen Illustrator** → **Window → Extensions → Vectra**.
 
-2. **Quit Illustrator** if it's open.
+## Or: use a ZXP installer
 
-3. **Open the installer** and **drag `vectra.zxp` onto it** (or use its
-   "Install" button and pick the file).
-   - If it warns that the publisher is **unverified / self-signed**, that's
-     expected — choose to install anyway. (The package is signed, just not by a
-     paid certificate authority.)
+Use **Anastasiy's Extension Manager** — https://install.anastasiy.com/
+(reliable with this package). Install it, then drag `vectra.zxp` onto it.
 
-4. **Open Illustrator** → menu **Window → Extensions → Vectra**.
-   (There's also **Window → Extensions → Vectra Preflight**, a standalone
-   preflight-only panel.)
+> Avoid the "ZXP Installer" by Elements — it's known to reject valid `.zxp`
+> files with "could not parse the .zxp file." Anastasiy's manager works.
+
+If it warns the publisher is **unverified / self-signed**, that's expected —
+install anyway. (The package is signed, just not by a paid certificate
+authority.) Then **Window → Extensions → Vectra**.
+
+There's also a standalone **Window → Extensions → Vectra Preflight** panel.
 
 ## Requirements
 - Adobe Illustrator **2022 or newer** (CC).
