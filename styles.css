@@ -321,6 +321,54 @@ input {
   color: var(--muted);
 }
 
+.fonts-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: 12px;
+}
+
+.fonts-list.empty {
+  color: var(--muted);
+  font-style: italic;
+  font-size: 11px;
+}
+
+.font-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.font-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.font-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.font-count {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.font-btns {
+  display: flex;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
 .nest-vis {
   display: flex;
   flex-wrap: wrap;

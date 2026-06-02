@@ -8,7 +8,7 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Acrylic Stack Preview</h1>
-      <span class="version">v0.16.0</span>
+      <span class="version">v0.17.0</span>
     </header>
 
     <section class="source-bar">
@@ -32,6 +32,15 @@
         <span id="preflightSummary" class="hint-inline">Not run</span>
       </div>
       <div id="preflightList" class="preflight-list empty">Scan to check cut-path integrity and print quality.</div>
+    </section>
+
+    <section class="fonts-panel">
+      <div class="section-head">
+        <h2>Missing fonts</h2>
+        <span id="fontsSummary" class="hint-inline">Not checked</span>
+      </div>
+      <button id="checkFontsBtn">Check for missing fonts</button>
+      <div id="fontsList" class="fonts-list empty">Check to see which fonts in this document are missing.</div>
     </section>
 
     <section class="tools-panel">
@@ -103,6 +112,7 @@
 
   <script src="js/CSInterface.js"></script>
   <script src="js/bridge.js"></script>
+  <script src="js/fonts-data.js"></script>
   <script src="js/preflight-view.js"></script>
   <script src="js/main.js"></script>
 </body>

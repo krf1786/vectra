@@ -816,6 +816,56 @@ function asp_countClippedGroups(doc) {
 // (a locked/hidden mask can't be released), then repeatedly selects all and
 // runs Object > Clipping Mask > Release until none remain (handles nesting).
 // Reversible with a single Undo in Illustrator.
+// Collect every font name used in the document's text frames and report which
+// are missing (not available in app.fonts / app.textFonts). Returns a list of
+// { name, postscriptName, count } for each missing font family.
+function asp_getMissingFonts() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var missing = {};
+        var i;
+        var j;
+        var tf;
+        var ch;
+        var fontName;
+        var postName;
+
+        for (i = 0; i < doc.textFrames.length; i += 1) {
+            tf = doc.textFrames[i];
+            try {
+                for (j = 0; j < tf.characters.length; j += 1) {
+                    ch = tf.characters[j];
+                    try { fontName = ch.textRange.characterAttributes.textFont.name; } catch(e1) { fontName = null; }
+                    try { postName = ch.textRange.characterAttributes.textFont.postScriptName; } catch(e2) { postName = fontName; }
+                    if (!fontName) { continue; }
+                    // Check if the font is available.
+                    var available = false;
+                    try { app.textFonts.getByName(postName || fontName); available = true; } catch(eF) { available = false; }
+                    if (!available) {
+                        if (!missing[fontName]) { missing[fontName] = { name: fontName, postscriptName: postName || fontName, count: 0 }; }
+                        missing[fontName].count += 1;
+                    }
+                }
+            } catch(eTF) {}
+        }
+
+        var list = [];
+        var key;
+        for (key in missing) {
+            if (missing.hasOwnProperty(key)) { list.push(missing[key]); }
+        }
+        list.sort(function(a, b) { return b.count - a.count; });
+
+        return asp_reply({ ok: true, missing: list });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 function asp_releaseAllClipMasks() {
     try {
         if (app.documents.length < 1) {

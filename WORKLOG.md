@@ -4,6 +4,19 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.17.0 missing font finder + smart browser routing
+
+New "Missing fonts" section + "Check for missing fonts" button.
+asp_getMissingFonts() iterates doc.textFrames, checks each character's
+textFont via app.textFonts.getByName, and returns a list of missing fonts
+with usage counts. js/fonts-data.js contains all 1934 Google Fonts family
+names (fetched from fonts.google.com/metadata/fonts, no API key) as a
+name->canonical-name lookup. For each missing font: if it's a Google Font
+(ASPFontsData.isGoogleFont), shows a blue "Google Fonts" button to
+fonts.google.com/specimen/FontName; always shows a grey "Find font" button
+to fonts.adobe.com/search?query=. Opens in default browser via
+CSInterface.openURLInDefaultBrowser. Reversible with Undo where applicable.
+
 ## 2026-06-01 — v0.16.0 release-all-clipping-masks tool
 
 New Tools section + "Release all clipping masks" button → asp_releaseAllClipMasks():

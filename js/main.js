@@ -29,7 +29,7 @@
       "asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData",
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
-      "asp_releaseAllClipMasks"
+      "asp_releaseAllClipMasks", "asp_getMissingFonts"
     ]
   });
   var cs = bridge.cs;
@@ -272,6 +272,106 @@
         ("No objects use '" + locate.name + "' (it may be an unused swatch)."),
         data.count > 0 ? "success" : "");
     });
+  }
+
+  // --- Missing fonts ---
+
+  function handleCheckFonts() {
+    setStatus("Checking for missing fonts...");
+    hostCall("asp_getMissingFonts()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Font check failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      renderMissingFonts(data.missing);
+    });
+  }
+
+  function openUrl(url) {
+    try {
+      if (typeof cep !== "undefined" && cep.util && cep.util.openURLInDefaultBrowser) {
+        cep.util.openURLInDefaultBrowser(url);
+      } else if (typeof CSInterface === "function") {
+        new CSInterface().openURLInDefaultBrowser(url);
+      }
+    } catch (e) {}
+  }
+
+  function googleFontsUrl(familyName) {
+    return "https://fonts.google.com/specimen/" + encodeURIComponent(familyName).replace(/%20/g, "+");
+  }
+
+  function adobeFontsUrl(name) {
+    return "https://fonts.adobe.com/search?query=" + encodeURIComponent(name);
+  }
+
+  function renderMissingFonts(missing) {
+    var box = $("#fontsList");
+    var sum = $("#fontsSummary");
+    box.innerHTML = "";
+
+    if (!missing || missing.length === 0) {
+      box.className = "fonts-list empty";
+      box.textContent = "No missing fonts found.";
+      if (sum) { sum.textContent = "All fonts present"; sum.className = "hint-inline pf-sum-ok"; }
+      setStatus("No missing fonts.", "success");
+      return;
+    }
+
+    box.className = "fonts-list";
+    if (sum) {
+      sum.textContent = missing.length + " missing";
+      sum.className = "hint-inline pf-sum-fail";
+    }
+    setStatus(missing.length + " missing font(s) found.", "error");
+
+    var i;
+    for (i = 0; i < missing.length; i += 1) {
+      var f = missing[i];
+      var row = document.createElement("div");
+      row.className = "font-row";
+
+      var info = document.createElement("div");
+      info.className = "font-info";
+      var fname = document.createElement("strong");
+      fname.textContent = f.name;
+      var fcount = document.createElement("span");
+      fcount.className = "font-count";
+      fcount.textContent = f.count + " character" + (f.count === 1 ? "" : "s");
+      info.appendChild(fname);
+      info.appendChild(fcount);
+
+      var btns = document.createElement("div");
+      btns.className = "font-btns";
+
+      // Detect source and show appropriate button(s).
+      var isGoogle = typeof ASPFontsData !== "undefined" && ASPFontsData.isGoogleFont(f.name);
+      var canonical = isGoogle ? ASPFontsData.canonical(f.name) : null;
+
+      if (isGoogle) {
+        var gBtn = document.createElement("button");
+        gBtn.className = "pf-action pf-fix";
+        gBtn.textContent = "Google Fonts";
+        gBtn.title = "Open " + (canonical || f.name) + " on fonts.google.com";
+        (function(url) {
+          gBtn.addEventListener("click", function() { openUrl(url); });
+        }(googleFontsUrl(canonical || f.name)));
+        btns.appendChild(gBtn);
+      }
+
+      var aBtn = document.createElement("button");
+      aBtn.className = "pf-action pf-select";
+      aBtn.textContent = isGoogle ? "Adobe Fonts" : "Find font";
+      aBtn.title = "Search Adobe Fonts for " + f.name;
+      (function(url) {
+        aBtn.addEventListener("click", function() { openUrl(url); });
+      }(adobeFontsUrl(f.name)));
+      btns.appendChild(aBtn);
+
+      row.appendChild(info);
+      row.appendChild(btns);
+      box.appendChild(row);
+    }
   }
 
   function handleReleaseMasks() {
@@ -715,6 +815,7 @@
 
     $("#pingBtn").addEventListener("click", handlePing);
     $("#scanBtn").addEventListener("click", handleScan);
+    $("#checkFontsBtn").addEventListener("click", handleCheckFonts);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
     $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
