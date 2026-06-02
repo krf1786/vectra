@@ -2509,7 +2509,83 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
         }
     }
 
+    asp_checkInkOrder(doc, stack, out);
+
     return summary;
+}
+
+// Report (informational, no enforcement) the bottom->top order of ink types
+// found on each sheet: Color (printed CMYK/art), White, Clear, Cut. Order is
+// the document stacking order (front-to-back walk, reversed). Lets the operator
+// eyeball the ink stack-up without Vectra asserting a fixed convention.
+function asp_specialSpotLabel(name) {
+    var nn = asp_normName(name);
+    var i;
+    for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) {
+        if (asp_normName(ASP_SPECIAL_SPOTS[i].name) === nn) { return ASP_SPECIAL_SPOTS[i].name; }
+    }
+    return null;
+}
+
+function asp_inkCategory(it) {
+    try {
+        if (it.stroked && it.strokeColor && it.strokeColor.typename === "SpotColor" &&
+            asp_isCutSpotName(it.strokeColor.spot.name)) { return "Cut"; }
+    } catch (e1) {}
+    try {
+        if (it.filled && it.fillColor) {
+            var col = it.fillColor;
+            if (col.typename === "SpotColor") {
+                var nm = String(col.spot.name);
+                var sp = asp_specialSpotLabel(nm);
+                if (sp) { return sp; }
+                if (asp_isCutSpotName(nm)) { return "Cut"; }
+                return null; // material / other spot — not a printed ink
+            }
+            if (col.typename === "CMYKColor" || col.typename === "GrayColor" || col.typename === "RGBColor") {
+                return "Color";
+            }
+        }
+    } catch (e2) {}
+    return null;
+}
+
+function asp_recordInkCat(it, cat, ctx) {
+    if (!cat || ctx.seen[cat]) { return; }
+    if (!asp_centerInRect(it, ctx.rect)) { return; }
+    ctx.seen[cat] = true;
+    ctx.order.push(cat);
+}
+
+function asp_walkInkItems(items, ctx) {
+    var i;
+    for (i = 0; i < items.length; i += 1) {
+        var it = items[i];
+        var tn = "";
+        try { tn = it.typename; } catch (e) { continue; }
+        if (tn === "GroupItem") { asp_walkInkItems(it.pageItems, ctx); }
+        else if (tn === "RasterItem" || tn === "PlacedItem" || tn === "TextFrame") { asp_recordInkCat(it, "Color", ctx); }
+        else { asp_recordInkCat(it, asp_inkCategory(it), ctx); }
+    }
+}
+
+function asp_checkInkOrder(doc, stack, out) {
+    var layers = stack.layers || [];
+    var i;
+    var l;
+    for (i = 0; i < layers.length; i += 1) {
+        var rect = asp_rectArrayFromObject(layers[i].bounds);
+        if (!rect) { continue; }
+        var ctx = { rect: rect, seen: {}, order: [] };
+        for (l = 0; l < doc.layers.length; l += 1) {
+            try { if (!doc.layers[l].visible) { continue; } } catch (eV) {}
+            try { asp_walkInkItems(doc.layers[l].pageItems, ctx); } catch (eW) {}
+        }
+        ctx.order.reverse();
+        if (ctx.order.length) {
+            out.push({ sheet: i + 1, level: "info", msg: "Inks (bottom→top): " + ctx.order.join(" → ") });
+        }
+    }
 }
 
 function asp_pfPush(out, summary, sheet, level, msg, extra) {

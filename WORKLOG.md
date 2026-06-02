@@ -15,6 +15,16 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-01 — v0.19.0 ink-order report (informational)
+
+Per request (order varies per job → report, don't enforce): asp_checkInkOrder
+walks the document stacking order (front→back, reversed to bottom→top) and emits
+a per-sheet INFO line "Inks (bottom→top): Color → White → Clear → Cut" of the
+ink categories found on that sheet (Color = CMYK/raster/text/placed; White/Clear
+= special spots; Cut = cut-named spot stroke/fill). Material/other spots ignored.
+No enforcement; universal "cut has a fill" error remains in the per-sheet checks.
+Helpers: asp_inkCategory, asp_specialSpotLabel, asp_walkInkItems, asp_recordInkCat.
+
 ## 2026-06-01 — v0.17.0 missing font finder + smart browser routing
 
 New "Missing fonts" section + "Check for missing fonts" button.
