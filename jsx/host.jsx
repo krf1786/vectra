@@ -800,6 +800,57 @@ function asp_renderAlignmentOverlay(cutOnly) {
     }
 }
 
+// Count clipping-mask groups in the document (groupItems includes nested).
+function asp_countClippedGroups(doc) {
+    var n = 0;
+    var i;
+    try {
+        for (i = 0; i < doc.groupItems.length; i += 1) {
+            try { if (doc.groupItems[i].clipped === true) { n += 1; } } catch (e) {}
+        }
+    } catch (e2) {}
+    return n;
+}
+
+// Release every clipping mask in the document. Unlocks/shows all layers first
+// (a locked/hidden mask can't be released), then repeatedly selects all and
+// runs Object > Clipping Mask > Release until none remain (handles nesting).
+// Reversible with a single Undo in Illustrator.
+function asp_releaseAllClipMasks() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var i;
+
+        // Unlock + show layers so their masks are selectable/releasable.
+        for (i = 0; i < doc.layers.length; i += 1) {
+            try { doc.layers[i].locked = false; } catch (eL) {}
+            try { doc.layers[i].visible = true; } catch (eV) {}
+        }
+
+        var before = asp_countClippedGroups(doc);
+        var guard = 0;
+        while (asp_countClippedGroups(doc) > 0 && guard < 100) {
+            guard += 1;
+            try { app.executeMenuCommand("selectall"); } catch (eS) {}
+            try { app.executeMenuCommand("releaseMask"); } catch (eR) {}
+            try { doc.selection = null; } catch (eD) {}
+        }
+
+        var remaining = asp_countClippedGroups(doc);
+        return asp_reply({
+            ok: true,
+            released: before - remaining,
+            remaining: remaining
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 function asp_chooseSource(doc, requested) {
     var artboardCount = doc.artboards.length;
     var layerCount = doc.layers.length;

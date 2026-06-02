@@ -28,7 +28,8 @@
     requiredFns: [
       "asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData",
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
-      "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay"
+      "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
+      "asp_releaseAllClipMasks"
     ]
   });
   var cs = bridge.cs;
@@ -270,6 +271,22 @@
         ("Selected " + data.count + " object(s) using '" + locate.name + "'.") :
         ("No objects use '" + locate.name + "' (it may be an unused swatch)."),
         data.count > 0 ? "success" : "");
+    });
+  }
+
+  function handleReleaseMasks() {
+    setStatus("Releasing clipping masks...");
+    hostCall("asp_releaseAllClipMasks()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Release failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      var msg = "Released " + data.released + " clipping mask(s).";
+      if (data.remaining > 0) {
+        msg = "Released " + data.released + ", but " + data.remaining +
+          " remain (locked/hidden items or nested too deep).";
+      }
+      setStatus(msg, data.remaining > 0 ? "error" : "success");
     });
   }
 
@@ -698,6 +715,7 @@
 
     $("#pingBtn").addEventListener("click", handlePing);
     $("#scanBtn").addEventListener("click", handleScan);
+    $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
     $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
     $("#reportBtn").addEventListener("click", handleReport);

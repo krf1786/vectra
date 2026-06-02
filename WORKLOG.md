@@ -4,6 +4,13 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.16.0 release-all-clipping-masks tool
+
+New Tools section + "Release all clipping masks" button → asp_releaseAllClipMasks():
+unlocks/shows all layers, then loops selectall + executeMenuCommand("releaseMask")
+until asp_countClippedGroups()==0 (handles nesting, guard 100). Reports released
+vs remaining (locked/hidden items may persist). Reversible via Undo.
+
 ## 2026-06-01 — v0.15.0 White + Clear special-ink spots
 
 Added ASP_SPECIAL_SPOTS (White C20/0/0/0, Clear C0/0/0/20 — preview only). The
