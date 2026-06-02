@@ -4,6 +4,15 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.15.0 White + Clear special-ink spots
+
+Added ASP_SPECIAL_SPOTS (White C20/0/0/0, Clear C0/0/0/20 — preview only). The
+swatch installer now also adds/corrects White and Clear. RasterLink routes them
+by name to the white/clear ink units (printer has 2 white + 2 clear units, 100%
+each set in the RIP) — the swatch CMYK is just on-screen preview. Excluded from
+material validation/inference via asp_isSpecialSpotName so preflight won't flag
+"White" as a near-match to "SC White".
+
 ## 2026-06-01 — v0.14.1 install CutContour spot too
 
 Added ASP_CUT_SPOT = CutContour C0 M100 Y0 K0 (magenta, per user). The swatch

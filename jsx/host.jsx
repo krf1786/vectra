@@ -41,6 +41,25 @@ var ASP_MATERIAL_SPOTS = [
 // material — cut spots are recognized by name (asp_isCutSpotName).
 var ASP_CUT_SPOT = { name: "CutContour", c: 0, m: 100, y: 0, k: 0 };
 
+// Special-ink spots (white / clear). RasterLink routes these to the white and
+// clear ink units by NAME; their CMYK here is only a light on-screen preview so
+// you can see where the ink goes (edit freely — it does not affect output). The
+// actual 100% density per unit is set in RasterLink's Special Colour settings.
+// Kept out of material validation/inference (recognized by name below).
+var ASP_SPECIAL_SPOTS = [
+    { name: "White", c: 20, m: 0,  y: 0, k: 0 },
+    { name: "Clear", c: 0,  m: 0,  y: 0, k: 20 }
+];
+
+function asp_isSpecialSpotName(name) {
+    var nn = asp_normName(name);
+    var i;
+    for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) {
+        if (asp_normName(ASP_SPECIAL_SPOTS[i].name) === nn) { return true; }
+    }
+    return false;
+}
+
 function asp_ensureJSON() {
     if (typeof JSON !== "undefined" && JSON.stringify && JSON.parse) {
         return true;
@@ -412,6 +431,7 @@ function asp_installMaterialSwatches() {
             if (ASP_MATERIAL_SPOTS[i].c !== undefined) { toInstall.push(ASP_MATERIAL_SPOTS[i]); }
         }
         toInstall.push(ASP_CUT_SPOT);
+        for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) { toInstall.push(ASP_SPECIAL_SPOTS[i]); }
 
         for (i = 0; i < toInstall.length; i += 1) {
             var m = toInstall[i];
@@ -2556,6 +2576,7 @@ function asp_checkMaterialSpots(doc, out, summary) {
         var sn = asp_normName(s);
         if (sn === "" || sn === "[registration]") { continue; }
         if (asp_isCutSpotName(s)) { continue; }
+        if (asp_isSpecialSpotName(s)) { continue; }
 
         // Exact match -> recognized material, record as present + check CMYK.
         var exact = null;
