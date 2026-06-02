@@ -15,6 +15,15 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.22.0 UI: collapsible cards
+
+Reorganized 11 stacked sections into 5 collapsible <details> cards: Stack +
+Preflight (open by default), Fix & prep (swatches / release masks / fonts),
+Output (export per-sheet / usage report / nesting), Alignment check (collapsed).
+Fixed Scan/Ping toolbar at top, full-width buttons in cards, chevron indicators,
+sub-groups with sub-titles. All element IDs preserved (JS untouched). styles.css
+gained .toolbar/.card/.card-head/.card-body/.sub rules.
+
 ## 2026-06-02 — v0.21.0 export per-sheet PDFs
 
 New Output section + asp_exportPerSheet(): saves each artboard as its own

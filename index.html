@@ -8,115 +8,116 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Vectra</h1>
-      <span class="version">v0.21.0</span>
+      <span class="version">v0.22.0</span>
     </header>
 
-    <section class="source-bar">
-      <div class="control-row">
-        <button id="scanBtn" class="primary">Scan</button>
-        <button id="pingBtn" title="Test the CEP bridge">Ping</button>
-      </div>
-    </section>
+    <div class="toolbar">
+      <button id="scanBtn" class="primary">Scan</button>
+      <button id="pingBtn" title="Test the CEP bridge">Ping</button>
+    </div>
 
-    <section class="stack-panel">
-      <div class="section-head">
-        <h2>Stack</h2>
-        <span id="stackMeta">No scan</span>
+    <details class="card" open>
+      <summary class="card-head">
+        <span class="card-title">Stack</span>
+        <span class="card-meta" id="stackMeta">No scan</span>
+      </summary>
+      <div class="card-body">
+        <div id="stackList" class="stack-list empty">Open a document and scan.</div>
       </div>
-      <div id="stackList" class="stack-list empty">Open a document and scan.</div>
-    </section>
+    </details>
 
-    <section class="preflight-panel">
-      <div class="section-head">
-        <h2>Preflight</h2>
-        <span id="preflightSummary" class="hint-inline">Not run</span>
+    <details class="card" open>
+      <summary class="card-head">
+        <span class="card-title">Preflight</span>
+        <span class="card-meta hint-inline" id="preflightSummary">Not run</span>
+      </summary>
+      <div class="card-body">
+        <div id="preflightList" class="preflight-list empty">Scan to check cut-path integrity and print quality.</div>
       </div>
-      <div id="preflightList" class="preflight-list empty">Scan to check cut-path integrity and print quality.</div>
-    </section>
+    </details>
 
-    <section class="output-panel">
-      <div class="section-head">
-        <h2>Output</h2>
-        <span class="hint-inline">per-sheet files</span>
+    <details class="card">
+      <summary class="card-head">
+        <span class="card-title">Fix &amp; prep</span>
+      </summary>
+      <div class="card-body">
+        <div class="sub">
+          <button id="installSwatchesBtn">Install / fix material swatches</button>
+          <p class="view-hint">Adds material spots + CutContour / White / Clear to Swatches (or corrects existing). White/Clear are name-driven; set 100% ink in RasterLink.</p>
+        </div>
+        <div class="sub">
+          <button id="releaseMasksBtn">Release all clipping masks</button>
+          <p class="view-hint">Releases every clipping mask (unlocks layers first). Undo with Cmd+Z.</p>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Missing fonts</span>
+            <span class="hint-inline" id="fontsSummary">Not checked</span>
+          </div>
+          <button id="checkFontsBtn">Check for missing fonts</button>
+          <div id="fontsList" class="fonts-list empty">Check which fonts in this document are missing.</div>
+        </div>
       </div>
-      <button id="exportSheetsBtn">Export per-sheet PDFs</button>
-      <p class="view-hint">Saves each artboard as its own print-ready PDF (cropped to that sheet) into a "&lt;file&gt; - sheets" folder next to your document, for RasterLink. Save the document first; your working file is left untouched.</p>
-    </section>
+    </details>
 
-    <section class="fonts-panel">
-      <div class="section-head">
-        <h2>Missing fonts</h2>
-        <span id="fontsSummary" class="hint-inline">Not checked</span>
+    <details class="card">
+      <summary class="card-head">
+        <span class="card-title">Output</span>
+      </summary>
+      <div class="card-body">
+        <div class="sub">
+          <button id="exportSheetsBtn">Export per-sheet PDFs</button>
+          <p class="view-hint">Each artboard &rarr; its own print-ready PDF in a "&lt;file&gt; - sheets" folder next to your document. Save the document first; your file is left untouched.</p>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Usage report</span>
+            <span class="hint-inline" id="reportSummary">Not run</span>
+          </div>
+          <div class="control-row">
+            <button id="reportBtn">Build report</button>
+            <button id="copyReportBtn" disabled>Copy CSV</button>
+          </div>
+          <div id="reportBody" class="report-body empty">Per-sheet material / area / cut-length summary.</div>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Nesting</span>
+            <span class="hint-inline" id="nestingSummary">Not run</span>
+          </div>
+          <div class="nest-grid">
+            <label>Stock W in<input id="stockW" type="number" min="1" step="0.1" value="36" /></label>
+            <label>Stock H in<input id="stockH" type="number" min="1" step="0.1" value="48" /></label>
+            <label>Gap in<input id="nestGap" type="number" min="0" step="0.05" value="0.25" /></label>
+            <label>Quantity<input id="nestQty" type="number" min="1" step="1" value="1" /></label>
+          </div>
+          <label class="check-field">
+            <input id="nestRotate" type="checkbox" checked />
+            <span>Allow 90° rotation</span>
+          </label>
+          <button id="nestBtn">Calculate nesting</button>
+          <div id="nestingBody" class="report-body empty">Set quantity and calculate how many 36×48 sheets the job needs.</div>
+        </div>
       </div>
-      <button id="checkFontsBtn">Check for missing fonts</button>
-      <div id="fontsList" class="fonts-list empty">Check to see which fonts in this document are missing.</div>
-    </section>
+    </details>
 
-    <section class="tools-panel">
-      <div class="section-head">
-        <h2>Tools</h2>
-        <span class="hint-inline">document cleanup</span>
+    <details class="card">
+      <summary class="card-head">
+        <span class="card-title">Alignment check</span>
+      </summary>
+      <div class="card-body">
+        <label class="check-field">
+          <input id="alignCutOnly" type="checkbox" />
+          <span>Cut paths only (CutContour)</span>
+        </label>
+        <button id="alignBtn">Stack artboards into overlay</button>
+        <p class="view-hint">Flattens every artboard's vector paths onto one artboard at a common origin, color-coded per layer (artboard 1 = bottom), to confirm holes line up.</p>
       </div>
-      <button id="releaseMasksBtn">Release all clipping masks</button>
-      <p class="view-hint">Releases every clipping mask in the document (unlocks/shows layers first so masked items can be freed). Undo with Cmd+Z.</p>
-    </section>
+    </details>
 
-    <section class="align-panel">
-      <div class="section-head">
-        <h2>Alignment check</h2>
-        <span class="hint-inline">stack artboards</span>
-      </div>
-      <label class="check-field">
-        <input id="alignCutOnly" type="checkbox" />
-        <span>Cut paths only (CutContour)</span>
-      </label>
-      <button id="alignBtn">Stack artboards into overlay</button>
-      <p class="view-hint">Flattens every artboard's vector paths onto one new artboard at a common origin, color-coded per layer (artboard 1 = bottom). Use it to confirm holes line up across the stack so hardware fits. Tick "Cut paths only" to overlay just the cut geometry.</p>
-    </section>
-
-    <section class="materials-panel">
-      <div class="section-head">
-        <h2>Materials</h2>
-        <span class="hint-inline">swatch library</span>
-      </div>
-      <button id="installSwatchesBtn">Install / fix material swatches</button>
-      <p class="view-hint">Adds the canonical material spots plus CutContour, White, and Clear (correct names + preview CMYK) to this document's Swatches, or corrects existing ones. White/Clear are name-driven for RasterLink — set their 100% ink densities in the RIP.</p>
-    </section>
-
-    <section class="report-panel">
-      <div class="section-head">
-        <h2>Usage report</h2>
-        <span id="reportSummary" class="hint-inline">Not run</span>
-      </div>
-      <div class="control-row">
-        <button id="reportBtn">Build report</button>
-        <button id="copyReportBtn" disabled>Copy CSV</button>
-      </div>
-      <div id="reportBody" class="report-body empty">Build a per-sheet material / area / cut-length summary.</div>
-    </section>
-
-    <section class="nesting-panel">
-      <div class="section-head">
-        <h2>Nesting</h2>
-        <span id="nestingSummary" class="hint-inline">Not run</span>
-      </div>
-      <div class="nest-grid">
-        <label>Stock W in<input id="stockW" type="number" min="1" step="0.1" value="36" /></label>
-        <label>Stock H in<input id="stockH" type="number" min="1" step="0.1" value="48" /></label>
-        <label>Gap in<input id="nestGap" type="number" min="0" step="0.05" value="0.25" /></label>
-        <label>Quantity<input id="nestQty" type="number" min="1" step="1" value="1" /></label>
-      </div>
-      <label class="check-field">
-        <input id="nestRotate" type="checkbox" checked />
-        <span>Allow 90° rotation</span>
-      </label>
-      <button id="nestBtn">Calculate nesting</button>
-      <div id="nestingBody" class="report-body empty">Set quantity and calculate how many 36×48 stock sheets the job needs (per-bounding-box packing, single material).</div>
-    </section>
-
-    <section class="status">
+    <div class="status">
       <div id="statusMsg">Ready.</div>
-    </section>
+    </div>
   </div>
 
   <script src="js/CSInterface.js"></script>
