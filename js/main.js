@@ -30,7 +30,7 @@
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
-      "asp_removeDuplicatePaths"
+      "asp_removeDuplicatePaths", "asp_closeOpenCutPaths"
     ]
   });
   var cs = bridge.cs;
@@ -228,6 +228,8 @@
       expr = "asp_fixOverprint(" + quoteScriptString(fix.target) + "," + quoteScriptString(fix.which) + ")";
     } else if (fix.action === "removeDuplicates") {
       expr = "asp_removeDuplicatePaths()";
+    } else if (fix.action === "closeCutPaths") {
+      expr = "asp_closeOpenCutPaths()";
     } else {
       return;
     }
@@ -237,7 +239,12 @@
         setStatus("Fix failed: " + ((data && data.error) || String(reply)), "error");
         return;
       }
-      setStatus("Fixed. Re-running preflight...", "success");
+      if (fix.action === "closeCutPaths" && data.flagged > 0) {
+        setStatus("Closed " + (data.closed || 0) + " cut path(s); " + data.flagged +
+          " left open (gap too large — close by hand). Re-running preflight...", "error");
+      } else {
+        setStatus("Fixed. Re-running preflight...", "success");
+      }
       runPreflight();
     });
   }

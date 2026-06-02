@@ -15,6 +15,15 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.24.0 close open cut paths (fix)
+
+Added a "Close cut paths" fix on the existing open-cut-path preflight finding.
+asp_closeOpenCutPaths() closes open paths/compound sub-paths on a cut-type spot
+whose end gap <= 3pt (sets .closed=true); larger gaps are left open and counted
+as flagged (reported, not auto-closed). Scoped to cut paths only — won't touch
+print/decorative open strokes. Helpers asp_pathEndGap, asp_closeOnePath; reuses
+asp_itemIsCut. handleFix surfaces closed/flagged counts.
+
 ## 2026-06-02 — v0.23.0 duplicate-path check; remove fonts + ping
 
 - Duplicate paths: asp_pathFingerprint (geometry sorted + fill/stroke sig),

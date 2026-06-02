@@ -904,6 +904,67 @@ function asp_releaseAllClipMasks() {
     }
 }
 
+// Distance between a path's first and last anchor (its "open gap").
+function asp_pathEndGap(p) {
+    try {
+        var pts = p.pathPoints;
+        if (!pts || pts.length < 2) { return 0; }
+        var a = pts[0].anchor;
+        var b = pts[pts.length - 1].anchor;
+        var dx = a[0] - b[0];
+        var dy = a[1] - b[1];
+        return Math.sqrt(dx * dx + dy * dy);
+    } catch (e) { return 999999; }
+}
+
+// Close one open path if its end gap is within tolerance; else count it flagged.
+function asp_closeOnePath(p, tol, res) {
+    try {
+        if (p.closed || p.guides) { return; }
+        if (asp_pathEndGap(p) <= tol) { p.closed = true; res.closed += 1; }
+        else { res.flagged += 1; }
+    } catch (e) {}
+}
+
+// Close open CUT paths (paths/compounds on a cut-type spot). Endpoints within
+// ASP_CLOSE_GAP_TOL points are joined closed; larger gaps are left open and
+// reported as flagged (likely a real break to fix by hand). Cutters need closed
+// contours, so this is safe for cut paths. Reversible with Undo.
+function asp_closeOpenCutPaths() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var tol = 3; // points (~0.04 in)
+        var res = { closed: 0, flagged: 0 };
+        var i;
+        var k;
+
+        // Standalone cut paths.
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            var p = doc.pathItems[i];
+            var isChild = false;
+            try { isChild = (p.parent && p.parent.typename === "CompoundPathItem"); } catch (eP) {}
+            if (isChild || p.closed || p.guides) { continue; }
+            if (asp_itemIsCut(p)) { asp_closeOnePath(p, tol, res); }
+        }
+        // Open sub-paths of cut compound paths.
+        for (i = 0; i < doc.compoundPathItems.length; i += 1) {
+            var c = doc.compoundPathItems[i];
+            if (!asp_itemIsCut(c)) { continue; }
+            try {
+                for (k = 0; k < c.pathItems.length; k += 1) { asp_closeOnePath(c.pathItems[k], tol, res); }
+            } catch (eC) {}
+        }
+
+        return asp_reply({ ok: true, closed: res.closed, flagged: res.flagged, tol: tol });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // A short signature of a color, for duplicate-path comparison.
 function asp_colorSig(col) {
     try {
@@ -2580,7 +2641,8 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
                 });
         }
         if (stats.cutOpen > 0) {
-            asp_pfPush(out, summary, sheetNo, "fail", stats.cutOpen + " open cut path(s) — cut paths must be closed.");
+            asp_pfPush(out, summary, sheetNo, "fail", stats.cutOpen + " open cut path(s) — cut paths must be closed.",
+                { fix: { action: "closeCutPaths" }, fixLabel: "Close cut paths" });
         }
         if (stats.cutFilled > 0) {
             asp_pfPush(out, summary, sheetNo, "warn", stats.cutFilled + " cut path(s) have a fill (should be stroke only).");
