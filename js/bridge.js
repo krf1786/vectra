@@ -27,11 +27,15 @@
         return;
       }
 
-      var extRoot = cs.getSystemPath(SystemPath.EXTENSION);
-      // getSystemPath can return a URI-encoded path (e.g. spaces as %20), which
-      // $.evalFile then can't find -> "IOError: File or folder does not exist".
-      // Decode it back to a real filesystem path.
+      var rawRoot = cs.getSystemPath(SystemPath.EXTENSION);
+      // getSystemPath can return a URI-encoded path (spaces as %20) which file
+      // lookups then can't resolve, and on Windows it may use backslashes.
+      // Decode %-escapes and normalize to forward slashes (Node and ExtendScript
+      // File both accept forward slashes on Windows and macOS).
+      var extRoot = rawRoot;
       try { extRoot = decodeURIComponent(extRoot); } catch (decErr) {}
+      extRoot = String(extRoot).replace(/\\/g, "/");
+      var rawNorm = String(rawRoot).replace(/\\/g, "/");
       var jsxPath = extRoot + "/jsx/host.jsx";
       onStatus("Loading host script...");
 
@@ -48,15 +52,24 @@
       // that can be finicky to resolve) when they're missing.
       var jsxDir = extRoot + "/jsx";
 
-      // ExtendScript's File() constructor mis-handles the space in
-      // "Application Support" and reports the file missing. Since this panel
-      // runs with Node enabled, read json2.js with Node (which handles spaces
-      // fine) and inject its source so JSON is defined in the ExtendScript
-      // engine directly — no ExtendScript file lookup needed.
+      // ExtendScript's File() constructor mis-handles spaces in a path (e.g.
+      // macOS "Application Support" or a Windows "C:/Users/John Doe/...") and
+      // reports the file missing. Since this panel runs with Node enabled, read
+      // json2.js with Node (which handles spaces + either slash style fine) and
+      // inject its source so JSON is defined in the ExtendScript engine directly
+      // — no ExtendScript file lookup needed. Try decoded + raw path forms.
       var jsonPoly = "";
       try {
         if (typeof require === "function") {
-          jsonPoly = require("fs").readFileSync(jsxDir + "/json2.js", "utf8") + "\n;";
+          var fs = require("fs");
+          var jsonCandidates = [jsxDir + "/json2.js", rawNorm + "/jsx/json2.js", rawRoot + "/jsx/json2.js"];
+          var ci;
+          for (ci = 0; ci < jsonCandidates.length; ci += 1) {
+            try {
+              jsonPoly = fs.readFileSync(jsonCandidates[ci], "utf8") + "\n;";
+              if (jsonPoly) { break; }
+            } catch (eRead) { jsonPoly = ""; }
+          }
         }
       } catch (fsErr) { jsonPoly = ""; }
 

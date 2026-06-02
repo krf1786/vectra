@@ -15,6 +15,16 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.19.1 Windows path hardening (verified)
+
+Hardened the json2.js Node read in bridge.js for Windows: decode %-escapes,
+normalize backslashes to forward slashes, and try decoded + raw path candidates.
+Verified the transform against forward-slash+space, backslash, %20-encoded, and
+backslash+%20 inputs against a real file — all resolve. Confirmed manifest has
+--enable-nodejs/--mixed-context (require available), only cross-platform APIs
+(executeMenuCommand, openURLInDefaultBrowser), no hardcoded mac paths in shipping
+code. Rebuilt dist/vectra.zxp.
+
 ## 2026-06-01 — v0.19.0 ink-order report (informational)
 
 Per request (order varies per job → report, don't enforce): asp_checkInkOrder
