@@ -8,7 +8,7 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Acrylic Stack Preview</h1>
-      <span class="version">v0.13.0</span>
+      <span class="version">v0.13.1</span>
     </header>
 
     <section class="source-bar">
@@ -39,8 +39,12 @@
         <h2>Alignment check</h2>
         <span class="hint-inline">stack artboards</span>
       </div>
+      <label class="check-field">
+        <input id="alignCutOnly" type="checkbox" />
+        <span>Cut paths only (CutContour)</span>
+      </label>
       <button id="alignBtn">Stack artboards into overlay</button>
-      <p class="view-hint">Flattens every artboard's vector paths onto one new artboard at a common origin, color-coded per layer (artboard 1 = bottom). Use it to confirm holes line up across the stack so hardware fits.</p>
+      <p class="view-hint">Flattens every artboard's vector paths onto one new artboard at a common origin, color-coded per layer (artboard 1 = bottom). Use it to confirm holes line up across the stack so hardware fits. Tick "Cut paths only" to overlay just the cut geometry.</p>
     </section>
 
     <section class="materials-panel">

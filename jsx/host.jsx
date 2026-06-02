@@ -607,15 +607,38 @@ function asp_centerInRect(item, rect) {
     return cx >= L && cx <= R && cy >= B && cy <= T;
 }
 
+// True if a color is a spot color with a cut-type name (CutContour, etc.).
+function asp_colorIsCutSpot(col) {
+    try { return col && col.typename === "SpotColor" && asp_isCutSpotName(col.spot.name); } catch (e) { return false; }
+}
+
+// True if an item is a cut path (stroke or fill is a cut-type spot color).
+function asp_itemIsCut(item) {
+    try { if (item.stroked && asp_colorIsCutSpot(item.strokeColor)) { return true; } } catch (e1) {}
+    try { if (item.filled && asp_colorIsCutSpot(item.fillColor)) { return true; } } catch (e2) {}
+    var tn = "";
+    try { tn = item.typename; } catch (e3) {}
+    if (tn === "CompoundPathItem") {
+        try {
+            var k;
+            for (k = 0; k < item.pathItems.length; k += 1) {
+                if (asp_itemIsCut(item.pathItems[k])) { return true; }
+            }
+        } catch (e4) {}
+    }
+    return false;
+}
+
 // Every standalone vector path / compound path whose center lies on `rect`.
 // Sub-paths of a compound are skipped (the compound is duplicated whole).
-function asp_collectVectorItemsOnRect(doc, rect) {
+// When cutOnly is true, only cut-spot paths are kept.
+function asp_collectVectorItemsOnRect(doc, rect, cutOnly) {
     var out = [];
     var i;
     try {
         for (i = 0; i < doc.compoundPathItems.length; i += 1) {
             var c = doc.compoundPathItems[i];
-            if (asp_centerInRect(c, rect)) { out.push(c); }
+            if (asp_centerInRect(c, rect) && (!cutOnly || asp_itemIsCut(c))) { out.push(c); }
         }
     } catch (e1) {}
     try {
@@ -625,7 +648,7 @@ function asp_collectVectorItemsOnRect(doc, rect) {
             try { if (p.guides) { skip = true; } } catch (eg) {}
             try { if (p.parent && p.parent.typename === "CompoundPathItem") { skip = true; } } catch (ep) {}
             if (skip) { continue; }
-            if (asp_centerInRect(p, rect)) { out.push(p); }
+            if (asp_centerInRect(p, rect) && (!cutOnly || asp_itemIsCut(p))) { out.push(p); }
         }
     } catch (e2) {}
     return out;
@@ -656,7 +679,7 @@ function asp_overlayColor(doc, idx) {
 // fill. Lets you eyeball whether holes/cutouts line up across the layer stack
 // (so hardware passes cleanly through all layers). Artboard 1 = bottom layer,
 // drawn first; the last artboard ends up on top.
-function asp_renderAlignmentOverlay() {
+function asp_renderAlignmentOverlay(cutOnly) {
     try {
         if (app.documents.length < 1) {
             return asp_reply({ ok: false, error: "No Illustrator document is open." });
@@ -665,13 +688,14 @@ function asp_renderAlignmentOverlay() {
         var doc = app.activeDocument;
         var i;
 
-        // Clear any previous overlay (layer + artboard) so re-runs are clean.
+        // Clear any previous overlay (layer + artboard, either mode) so re-runs
+        // are clean. Match by name prefix to catch the "(all)"/"(cut)" variants.
         for (i = doc.layers.length - 1; i >= 0; i -= 1) {
-            try { if (doc.layers[i].name === ASP_OVERLAY_LAYER_NAME) { doc.layers[i].remove(); } } catch (eL) {}
+            try { if (String(doc.layers[i].name).indexOf(ASP_OVERLAY_LAYER_NAME) === 0) { doc.layers[i].remove(); } } catch (eL) {}
         }
         for (i = doc.artboards.length - 1; i >= 0; i -= 1) {
             try {
-                if (doc.artboards.length > 1 && String(doc.artboards[i].name) === ASP_OVERLAY_ARTBOARD_NAME) {
+                if (doc.artboards.length > 1 && String(doc.artboards[i].name).indexOf(ASP_OVERLAY_ARTBOARD_NAME) === 0) {
                     doc.artboards.remove(i);
                 }
             } catch (eA) {}
@@ -686,7 +710,7 @@ function asp_renderAlignmentOverlay() {
         for (i = 0; i < n; i += 1) {
             var r = doc.artboards[i].artboardRect;
             srcRects.push(r);
-            srcItems.push(asp_collectVectorItemsOnRect(doc, r));
+            srcItems.push(asp_collectVectorItemsOnRect(doc, r, cutOnly));
         }
 
         // Target artboard: same size as artboard 1, placed right of the rightmost.
@@ -706,7 +730,7 @@ function asp_renderAlignmentOverlay() {
         try { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
 
         var ab = doc.artboards.add([tL, tT, tR, tB]);
-        ab.name = ASP_OVERLAY_ARTBOARD_NAME;
+        ab.name = ASP_OVERLAY_ARTBOARD_NAME + (cutOnly ? " (cut)" : " (all)");
         var abIndex = doc.artboards.length - 1;
 
         var totalPaths = 0;
@@ -733,10 +757,11 @@ function asp_renderAlignmentOverlay() {
 
         return asp_reply({
             ok: true,
-            artboardName: ASP_OVERLAY_ARTBOARD_NAME,
+            artboardName: ab.name,
             artboardIndex: abIndex + 1,
             layers: n,
-            paths: totalPaths
+            paths: totalPaths,
+            cutOnly: cutOnly ? true : false
         });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });

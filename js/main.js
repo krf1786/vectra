@@ -274,13 +274,19 @@
   }
 
   function handleAlign() {
+    var cutOnly = $("#alignCutOnly").checked;
     setStatus("Stacking artboards into alignment overlay...");
-    hostCall("asp_renderAlignmentOverlay()", function (data, reply) {
+    hostCall("asp_renderAlignmentOverlay(" + (cutOnly ? "true" : "false") + ")", function (data, reply) {
       if (!data || !data.ok) {
         setStatus("Alignment overlay failed: " + ((data && data.error) || String(reply)), "error");
         return;
       }
-      setStatus("Stacked " + data.layers + " layer(s), " + data.paths + " path(s) onto artboard '" +
+      if (data.paths === 0) {
+        setStatus("Stacked " + data.layers + " layer(s) but found 0 " +
+          (data.cutOnly ? "cut paths (no CutContour spots?)" : "vector paths") + ".", "error");
+        return;
+      }
+      setStatus("Stacked " + data.layers + " layer(s), " + data.paths + " path(s) onto '" +
         data.artboardName + "'.", "success");
     });
   }

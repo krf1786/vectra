@@ -4,6 +4,14 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.13.1 alignment overlay: cut-paths-only option
+
+Added a "Cut paths only (CutContour)" checkbox. asp_renderAlignmentOverlay now
+takes cutOnly; asp_collectVectorItemsOnRect filters via asp_itemIsCut /
+asp_colorIsCutSpot (stroke/fill is a cut-named spot). Artboard named "Alignment
+Check (all)" or "(cut)"; re-run clears either by name prefix. Status warns if 0
+cut paths found.
+
 ## 2026-06-01 — v0.13.0 alignment-check overlay (stack artboards)
 
 New "Alignment check" → asp_renderAlignmentOverlay(): clears any prior overlay,
