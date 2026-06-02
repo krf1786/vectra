@@ -2455,6 +2455,70 @@ function asp_cmykStr(e) {
     return "C" + Math.round(e.c) + " M" + Math.round(e.m) + " Y" + Math.round(e.y) + " K" + Math.round(e.k);
 }
 
+// Two word tokens "match" if equal, within edit distance 1 (glossy~gloss), or
+// (for tokens >= 4 chars) one contains the other (mirrorgold contains gold).
+function asp_tokenMatch(a, b) {
+    if (a === b) { return true; }
+    if (asp_levenshtein(a, b) <= 1) { return true; }
+    if (a.length >= 4 && b.length >= 4 && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0)) { return true; }
+    return false;
+}
+
+// Split a name into lowercase alphanumeric word tokens.
+function asp_tokenize(name) {
+    var t = asp_normName(name);
+    var raw = t.split(/[^a-z0-9]+/);
+    var out = [];
+    var i;
+    for (i = 0; i < raw.length; i += 1) { if (raw[i]) { out.push(raw[i]); } }
+    return out;
+}
+
+// Infer which material a mis-named spot was meant to be, using (1) an exact-ish
+// CMYK build match (strong), then (2) shared name words (fuzzy per token).
+// Returns { name, reason } or null. Used when the spot name doesn't match or
+// near-match any canonical name.
+function asp_inferMaterial(name, cmyk) {
+    var i;
+    var m;
+    // 1) CMYK build match.
+    if (cmyk) {
+        for (i = 0; i < ASP_MATERIAL_SPOTS.length; i += 1) {
+            m = ASP_MATERIAL_SPOTS[i];
+            if (m.c === undefined) { continue; }
+            if (Math.abs(Math.round(cmyk.c) - m.c) <= ASP_CMYK_TOL &&
+                Math.abs(Math.round(cmyk.m) - m.m) <= ASP_CMYK_TOL &&
+                Math.abs(Math.round(cmyk.y) - m.y) <= ASP_CMYK_TOL &&
+                Math.abs(Math.round(cmyk.k) - m.k) <= ASP_CMYK_TOL) {
+                return { name: m.name, reason: "matching CMYK " + asp_cmykStr(cmyk) };
+            }
+        }
+    }
+    // 2) Shared words (a material token counts as matched if some spot token is
+    // within edit distance 1 of it, so glossy~gloss). Score balances both names.
+    var st = asp_tokenize(name);
+    var bestName = null;
+    var bestScore = 0;
+    for (i = 0; i < ASP_MATERIAL_SPOTS.length; i += 1) {
+        m = ASP_MATERIAL_SPOTS[i];
+        var mt = asp_tokenize(m.name);
+        if (!mt.length || !st.length) { continue; }
+        var matched = 0;
+        var a;
+        var b;
+        for (a = 0; a < mt.length; a += 1) {
+            for (b = 0; b < st.length; b += 1) {
+                if (asp_tokenMatch(mt[a], st[b])) { matched += 1; break; }
+            }
+        }
+        var denom = Math.max(mt.length, st.length);
+        var score = matched / denom;
+        if (score > bestScore) { bestScore = score; bestName = m.name; }
+    }
+    if (bestName && bestScore >= 0.5) { return { name: bestName, reason: "similar name" }; }
+    return null;
+}
+
 // Validate every spot color in the document's swatch palette against the
 // canonical ASP_MATERIAL_SPOTS list. Wrong casing/spacing -> fail; close
 // misspelling (edit distance <= 2) -> warn. For an exact name match, also
@@ -2539,6 +2603,20 @@ function asp_checkMaterialSpots(doc, out, summary) {
                 {
                     fix: { action: "renameSpot", from: s, to: best },
                     fixLabel: "Rename to '" + best + "'",
+                    locate: { kind: "spot", name: s }
+                });
+            continue;
+        }
+
+        // Different name entirely: infer the intended material from the CMYK
+        // build and/or shared words (e.g. "glossy gold" -> "Mirror gold gloss").
+        var inferred = asp_inferMaterial(s, asp_spotCmyk(spotObj));
+        if (inferred) {
+            asp_pfPush(out, summary, 0, "warn",
+                "Spot '" + s + "' looks like '" + inferred.name + "' (" + inferred.reason + ") — rename?",
+                {
+                    fix: { action: "renameSpot", from: s, to: inferred.name },
+                    fixLabel: "Rename to '" + inferred.name + "'",
                     locate: { kind: "spot", name: s }
                 });
         }

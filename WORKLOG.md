@@ -4,6 +4,15 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.14.0 preflight infers intended material name
+
+For spots that don't match/near-match any canonical name, asp_inferMaterial now
+suggests the intended material via (1) CMYK build match (strong) then (2) shared
+word tokens (asp_tokenMatch: equal / edit-distance<=1 / substring for len>=4,
+score = matched / max(tokens), threshold 0.5). So "glossy gold" -> "Mirror gold
+gloss" (by CMYK and by name), "mirrorgold gloss" -> Mirror gold gloss. Emits a
+warn with a Rename fix. Unrelated spots (Pantone, random) get no suggestion.
+
 ## 2026-06-01 — v0.13.1 alignment overlay: cut-paths-only option
 
 Added a "Cut paths only (CutContour)" checkbox. asp_renderAlignmentOverlay now
