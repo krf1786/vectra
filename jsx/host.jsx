@@ -35,6 +35,12 @@ var ASP_MATERIAL_SPOTS = [
     { name: "Gloss" }
 ];
 
+// The cut-contour spot. RasterLink matches the cut by name, so the build is
+// just for on-screen visibility (standard magenta). Kept separate from the
+// material list so material-name validation/inference never treats it as a
+// material — cut spots are recognized by name (asp_isCutSpotName).
+var ASP_CUT_SPOT = { name: "CutContour", c: 0, m: 100, y: 0, k: 0 };
+
 function asp_ensureJSON() {
     if (typeof JSON !== "undefined" && JSON.stringify && JSON.parse) {
         return true;
@@ -400,9 +406,15 @@ function asp_installMaterialSwatches() {
         var added = 0;
         var updated = 0;
         var i;
+        // Materials (those with a CMYK build) plus the CutContour spot.
+        var toInstall = [];
         for (i = 0; i < ASP_MATERIAL_SPOTS.length; i += 1) {
-            var m = ASP_MATERIAL_SPOTS[i];
-            if (m.c === undefined) { continue; }
+            if (ASP_MATERIAL_SPOTS[i].c !== undefined) { toInstall.push(ASP_MATERIAL_SPOTS[i]); }
+        }
+        toInstall.push(ASP_CUT_SPOT);
+
+        for (i = 0; i < toInstall.length; i += 1) {
+            var m = toInstall[i];
             var existing = asp_findSpotByName(doc, m.name);
             if (existing) {
                 existing.color = asp_makeCmyk(m.c, m.m, m.y, m.k);

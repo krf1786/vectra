@@ -4,6 +4,13 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.14.1 install CutContour spot too
+
+Added ASP_CUT_SPOT = CutContour C0 M100 Y0 K0 (magenta, per user). The swatch
+installer now also adds/corrects CutContour alongside the materials. Kept
+separate from ASP_MATERIAL_SPOTS so name validation/inference never treats it as
+a material (cut spots stay name-recognized via asp_isCutSpotName).
+
 ## 2026-06-01 — v0.14.0 preflight infers intended material name
 
 For spots that don't match/near-match any canonical name, asp_inferMaterial now
