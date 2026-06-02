@@ -7,3 +7,8 @@
 
 # Local-only Claude Code settings (machine-specific permissions)
 .claude/settings.local.json
+
+# ZXP signing tooling (binary + private cert) and build output
+tools/
+dist/
+.zxp-stage/
