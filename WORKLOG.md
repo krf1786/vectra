@@ -4,6 +4,17 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.18.0 overprint check + artboard-size check
+
+- Overprint: asp_checkOverprints flags White/Clear fills and cut strokes that
+  don't overprint (would knock out layers beneath). Each finding carries a
+  "Set overprint" fix -> asp_fixOverprint(target, which) sets fillOverprint/
+  strokeOverprint on matching paths. target "@cut" matches any cut-named spot.
+  Helpers: asp_pathTargets, asp_countMissingOverprint.
+- Artboard sizes: asp_checkArtboardSizes warns (per artboard) when any artboard
+  differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
+- Ink/render-order validator (#3) deferred pending the shop's order convention.
+
 ## 2026-06-01 — v0.17.0 missing font finder + smart browser routing
 
 New "Missing fonts" section + "Check for missing fonts" button.

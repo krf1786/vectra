@@ -2452,6 +2452,8 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
         summary.warnings += 1;
     }
     asp_checkMaterialSpots(doc, out, summary);
+    asp_checkArtboardSizes(doc, stack, out, summary);
+    asp_checkOverprints(doc, out, summary);
 
     for (i = 0; i < layers.length; i += 1) {
         var rf = rowFounds[i] || {};
@@ -2650,6 +2652,118 @@ function asp_inferMaterial(name, cmyk) {
     }
     if (bestName && bestScore >= 0.5) { return { name: bestName, reason: "similar name" }; }
     return null;
+}
+
+// Warn if artboards aren't all the same size (mismatched sizes mean the stacked
+// layers won't register). Only meaningful for artboard-sourced stacks.
+function asp_checkArtboardSizes(doc, stack, out, summary) {
+    if (stack.source !== "artboards") { return; }
+    var n = doc.artboards.length;
+    if (n < 2) { return; }
+    var r0 = doc.artboards[0].artboardRect;
+    var w0 = Math.abs(r0[2] - r0[0]);
+    var h0 = Math.abs(r0[1] - r0[3]);
+    var tol = 0.5;
+    var i;
+    for (i = 1; i < n; i += 1) {
+        var r = doc.artboards[i].artboardRect;
+        var w = Math.abs(r[2] - r[0]);
+        var h = Math.abs(r[1] - r[3]);
+        if (Math.abs(w - w0) > tol || Math.abs(h - h0) > tol) {
+            asp_pfPush(out, summary, i + 1, "warn",
+                "Artboard " + (i + 1) + " is " + asp_fmtIn(w / 72) + " x " + asp_fmtIn(h / 72) +
+                " in but artboard 1 is " + asp_fmtIn(w0 / 72) + " x " + asp_fmtIn(h0 / 72) +
+                " in — layers won't register.");
+        }
+    }
+}
+
+// True if a path's fill/stroke (per `which`) targets the given spot. target is
+// a spot name, or "@cut" for any cut-type spot (CutContour etc.).
+function asp_pathTargets(p, which, target) {
+    var col;
+    try {
+        if (which === "fill") {
+            if (!p.filled) { return false; }
+            col = p.fillColor;
+        } else {
+            if (!p.stroked) { return false; }
+            col = p.strokeColor;
+        }
+        if (!col || col.typename !== "SpotColor") { return false; }
+        var nm = String(col.spot.name);
+        if (target === "@cut") { return asp_isCutSpotName(nm); }
+        return nm === target;
+    } catch (e) { return false; }
+}
+
+// Count paths that target a spot but don't overprint on that attribute.
+function asp_countMissingOverprint(doc, target, which) {
+    var n = 0;
+    var i;
+    var p;
+    try {
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            p = doc.pathItems[i];
+            if (!asp_pathTargets(p, which, target)) { continue; }
+            try {
+                if (which === "fill" && !p.fillOverprint) { n += 1; }
+                else if (which === "stroke" && !p.strokeOverprint) { n += 1; }
+            } catch (e) {}
+        }
+    } catch (e2) {}
+    return n;
+}
+
+// Set overprint on every path targeting a spot (used by the "Set overprint" fix).
+function asp_fixOverprint(target, which) {
+    try {
+        if (app.documents.length < 1) { return asp_reply({ ok: false, error: "No document open." }); }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var n = 0;
+        var i;
+        var p;
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            p = doc.pathItems[i];
+            if (!asp_pathTargets(p, which, target)) { continue; }
+            try {
+                if (which === "fill") { p.fillOverprint = true; } else { p.strokeOverprint = true; }
+                n += 1;
+            } catch (e) {}
+        }
+        return asp_reply({ ok: true, count: n });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Special inks (White/Clear fills) and cut paths (strokes) should overprint, or
+// they knock out the layers beneath. Flag any that don't, each with a fix.
+function asp_checkOverprints(doc, out, summary) {
+    var i;
+    for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) {
+        var name = ASP_SPECIAL_SPOTS[i].name;
+        var miss = asp_countMissingOverprint(doc, name, "fill");
+        if (miss > 0) {
+            asp_pfPush(out, summary, 0, "warn",
+                miss + " '" + name + "' object(s) don't overprint — " + name + " will knock out layers beneath.",
+                {
+                    fix: { action: "setOverprint", target: name, which: "fill" },
+                    fixLabel: "Set overprint",
+                    locate: { kind: "spot", name: name }
+                });
+        }
+    }
+    var cutMiss = asp_countMissingOverprint(doc, "@cut", "stroke");
+    if (cutMiss > 0) {
+        asp_pfPush(out, summary, 0, "warn",
+            cutMiss + " cut path(s) don't overprint (cut stroke should overprint).",
+            {
+                fix: { action: "setOverprint", target: "@cut", which: "stroke" },
+                fixLabel: "Set overprint"
+            });
+    }
 }
 
 // Validate every spot color in the document's swatch palette against the

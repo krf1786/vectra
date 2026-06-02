@@ -29,7 +29,7 @@
       "asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData",
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
-      "asp_releaseAllClipMasks", "asp_getMissingFonts"
+      "asp_releaseAllClipMasks", "asp_getMissingFonts", "asp_fixOverprint"
     ]
   });
   var cs = bridge.cs;
@@ -245,6 +245,8 @@
     } else if (fix.action === "setSpotCmyk") {
       expr = "asp_setSpotCmyk(" + quoteScriptString(fix.name) + "," +
         fix.c + "," + fix.m + "," + fix.y + "," + fix.k + ")";
+    } else if (fix.action === "setOverprint") {
+      expr = "asp_fixOverprint(" + quoteScriptString(fix.target) + "," + quoteScriptString(fix.which) + ")";
     } else {
       return;
     }
