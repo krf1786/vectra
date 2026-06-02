@@ -4,6 +4,17 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-01 — v0.13.0 alignment-check overlay (stack artboards)
+
+New "Alignment check" → asp_renderAlignmentOverlay(): clears any prior overlay,
+gathers each source artboard's standalone vector paths/compound paths (by
+center-in-artboard), creates a new same-size "Alignment Check" artboard right of
+the rightmost, and duplicates each artboard's paths onto a new "Alignment
+Overlay" layer translated to the common origin — no fill, stroked a distinct
+per-layer color (artboard 1 bottom/first → last on top). Lets you verify holes
+line up across the stack. Helpers: asp_centerInRect, asp_collectVectorItemsOnRect,
+asp_overlayColor.
+
 ## 2026-06-01 — v0.11–0.12 nesting: quantity, single-material, visual
 
 - v0.11.0: Quantity field (repeats each part N times). Rewrote packBin to a

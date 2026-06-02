@@ -28,7 +28,7 @@
     requiredFns: [
       "asp_ping", "asp_scanDocument", "asp_preflightDocument", "asp_sheetColorData",
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
-      "asp_selectSpotUsers", "asp_usageReport"
+      "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay"
     ]
   });
   var cs = bridge.cs;
@@ -270,6 +270,18 @@
         ("Selected " + data.count + " object(s) using '" + locate.name + "'.") :
         ("No objects use '" + locate.name + "' (it may be an unused swatch)."),
         data.count > 0 ? "success" : "");
+    });
+  }
+
+  function handleAlign() {
+    setStatus("Stacking artboards into alignment overlay...");
+    hostCall("asp_renderAlignmentOverlay()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Alignment overlay failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Stacked " + data.layers + " layer(s), " + data.paths + " path(s) onto artboard '" +
+        data.artboardName + "'.", "success");
     });
   }
 
@@ -680,6 +692,7 @@
 
     $("#pingBtn").addEventListener("click", handlePing);
     $("#scanBtn").addEventListener("click", handleScan);
+    $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
     $("#reportBtn").addEventListener("click", handleReport);
     $("#copyReportBtn").addEventListener("click", handleCopyReport);

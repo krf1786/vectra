@@ -591,6 +591,158 @@ function asp_usageReport(sourceMode) {
     }
 }
 
+var ASP_OVERLAY_LAYER_NAME = "Alignment Overlay";
+var ASP_OVERLAY_ARTBOARD_NAME = "Alignment Check";
+
+// True if an item's center point falls inside rect [L,T,R,B] (AI y-up).
+function asp_centerInRect(item, rect) {
+    var b = asp_itemBoundsRect(item);
+    if (!b) { return false; }
+    var cx = (b[0] + b[2]) / 2;
+    var cy = (b[1] + b[3]) / 2;
+    var L = Math.min(rect[0], rect[2]);
+    var R = Math.max(rect[0], rect[2]);
+    var T = Math.max(rect[1], rect[3]);
+    var B = Math.min(rect[1], rect[3]);
+    return cx >= L && cx <= R && cy >= B && cy <= T;
+}
+
+// Every standalone vector path / compound path whose center lies on `rect`.
+// Sub-paths of a compound are skipped (the compound is duplicated whole).
+function asp_collectVectorItemsOnRect(doc, rect) {
+    var out = [];
+    var i;
+    try {
+        for (i = 0; i < doc.compoundPathItems.length; i += 1) {
+            var c = doc.compoundPathItems[i];
+            if (asp_centerInRect(c, rect)) { out.push(c); }
+        }
+    } catch (e1) {}
+    try {
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            var p = doc.pathItems[i];
+            var skip = false;
+            try { if (p.guides) { skip = true; } } catch (eg) {}
+            try { if (p.parent && p.parent.typename === "CompoundPathItem") { skip = true; } } catch (ep) {}
+            if (skip) { continue; }
+            if (asp_centerInRect(p, rect)) { out.push(p); }
+        }
+    } catch (e2) {}
+    return out;
+}
+
+// A distinct overlay color per layer, in the document's color space.
+function asp_overlayColor(doc, idx) {
+    var pal = [
+        [230, 30, 30], [30, 120, 230], [30, 170, 80], [230, 140, 20],
+        [150, 60, 200], [0, 170, 180], [210, 40, 140], [120, 120, 40]
+    ];
+    var rgb = pal[idx % pal.length];
+    var cmykDoc = true;
+    try { cmykDoc = (doc.documentColorSpace === DocumentColorSpace.CMYK); } catch (e) {}
+    if (cmykDoc) {
+        var t = asp_rgbToCmyk(rgb[0], rgb[1], rgb[2]);
+        var col = new CMYKColor();
+        col.cyan = t[0]; col.magenta = t[1]; col.yellow = t[2]; col.black = t[3];
+        return col;
+    }
+    var rc = new RGBColor();
+    rc.red = rgb[0]; rc.green = rgb[1]; rc.blue = rgb[2];
+    return rc;
+}
+
+// Stack every source artboard's vector paths onto ONE new artboard, registered
+// to a common origin, each artboard's paths stroked a distinct color with no
+// fill. Lets you eyeball whether holes/cutouts line up across the layer stack
+// (so hardware passes cleanly through all layers). Artboard 1 = bottom layer,
+// drawn first; the last artboard ends up on top.
+function asp_renderAlignmentOverlay() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var i;
+
+        // Clear any previous overlay (layer + artboard) so re-runs are clean.
+        for (i = doc.layers.length - 1; i >= 0; i -= 1) {
+            try { if (doc.layers[i].name === ASP_OVERLAY_LAYER_NAME) { doc.layers[i].remove(); } } catch (eL) {}
+        }
+        for (i = doc.artboards.length - 1; i >= 0; i -= 1) {
+            try {
+                if (doc.artboards.length > 1 && String(doc.artboards[i].name) === ASP_OVERLAY_ARTBOARD_NAME) {
+                    doc.artboards.remove(i);
+                }
+            } catch (eA) {}
+        }
+
+        var n = doc.artboards.length;
+        if (n < 1) { return asp_reply({ ok: false, error: "No artboards to stack." }); }
+
+        // Gather source paths per artboard FIRST (before adding duplicates).
+        var srcRects = [];
+        var srcItems = [];
+        for (i = 0; i < n; i += 1) {
+            var r = doc.artboards[i].artboardRect;
+            srcRects.push(r);
+            srcItems.push(asp_collectVectorItemsOnRect(doc, r));
+        }
+
+        // Target artboard: same size as artboard 1, placed right of the rightmost.
+        var first = srcRects[0];
+        var w = Math.abs(first[2] - first[0]);
+        var h = Math.abs(first[1] - first[3]);
+        var maxRight = first[2];
+        for (i = 0; i < n; i += 1) { if (srcRects[i][2] > maxRight) { maxRight = srcRects[i][2]; } }
+        var gap = Math.max(36, w * 0.1);
+        var tL = maxRight + gap;
+        var tT = first[1];
+        var tR = tL + w;
+        var tB = tT - h;
+
+        var overlay = doc.layers.add();
+        overlay.name = ASP_OVERLAY_LAYER_NAME;
+        try { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+
+        var ab = doc.artboards.add([tL, tT, tR, tB]);
+        ab.name = ASP_OVERLAY_ARTBOARD_NAME;
+        var abIndex = doc.artboards.length - 1;
+
+        var totalPaths = 0;
+        for (i = 0; i < n; i += 1) {
+            var rect = srcRects[i];
+            var dx = tL - rect[0];
+            var dy = tT - rect[1];
+            var col = asp_overlayColor(doc, i);
+            var group = overlay.groupItems.add();
+            group.name = "Layer " + (i + 1) + " — " + (String(doc.artboards[i].name) || "");
+            var items = srcItems[i];
+            var j;
+            for (j = 0; j < items.length; j += 1) {
+                var dup = asp_duplicatePathLike(items[j], group);
+                if (dup) {
+                    try { dup.translate(dx, dy); } catch (eT) {}
+                    asp_styleItem(dup, null, col, 100, 0.5);
+                    totalPaths += 1;
+                }
+            }
+        }
+
+        doc.artboards.setActiveArtboardIndex(abIndex);
+
+        return asp_reply({
+            ok: true,
+            artboardName: ASP_OVERLAY_ARTBOARD_NAME,
+            artboardIndex: abIndex + 1,
+            layers: n,
+            paths: totalPaths
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 function asp_chooseSource(doc, requested) {
     var artboardCount = doc.artboards.length;
     var layerCount = doc.layers.length;
