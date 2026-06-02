@@ -2,7 +2,7 @@
 <ExtensionManifest Version="11.0"
     ExtensionBundleId="com.durante.acrylic-stack-cep"
     ExtensionBundleVersion="0.7.0"
-    ExtensionBundleName="Acrylic Stack Preview"
+    ExtensionBundleName="Vectra"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 
   <ExtensionList>
@@ -40,7 +40,7 @@
         </Lifecycle>
         <UI>
           <Type>Panel</Type>
-          <Menu>Acrylic Stack Preview</Menu>
+          <Menu>Vectra</Menu>
           <Geometry>
             <Size>
               <Height>600</Height>
@@ -75,7 +75,7 @@
         </Lifecycle>
         <UI>
           <Type>Panel</Type>
-          <Menu>Acrylic Preflight</Menu>
+          <Menu>Vectra Preflight</Menu>
           <Geometry>
             <Size>
               <Height>600</Height>

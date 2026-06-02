@@ -3,8 +3,8 @@
 
 var ASP_HOST_FILE = new File($.fileName);
 var ASP_HOST_DIR = ASP_HOST_FILE.parent;
-var ASP_PREVIEW_ARTBOARD_NAME = "Acrylic Stack Preview";
-var ASP_PREVIEW_LAYER_NAME = "Acrylic Stack Preview";
+var ASP_PREVIEW_ARTBOARD_NAME = "Vectra Preview";
+var ASP_PREVIEW_LAYER_NAME = "Vectra Preview";
 
 // When true, artwork captured onto a sheet's face is clipped to the cut shape.
 // Currently OFF: clipping PDF artwork (which carries its own nested clip groups)
@@ -1031,7 +1031,7 @@ function asp_drawStackPreview(doc, targetLayer, artRect, stack, diagnostics, pre
     var depthDirX = flat ? 0 : Math.sin(angleRad);    // + = toward the right
     var depthDirY = flat ? 0 : -Math.sin(tiltRad);    // - = downward (Y is up in AI)
 
-    asp_addText(targetLayer, "Acrylic Stack Preview", artRect[0] + 30, artRect[1] - 28, 18, asp_rgb(236, 236, 236));
+    asp_addText(targetLayer, "Vectra Preview", artRect[0] + 30, artRect[1] - 28, 18, asp_rgb(236, 236, 236));
     asp_addText(targetLayer, stack.docName || doc.name, artRect[0] + 30, artRect[1] - 52, 10, asp_rgb(155, 155, 155));
     var viewLabel = flat ? "flat (2D)" : (mode + " " + angle + " deg, tilt " + tilt + " deg");
     asp_addText(targetLayer, "Source: " + (stack.source || "unknown") + " / Layers: " + layers.length + " / " + viewLabel, artRect[0] + 30, artRect[1] - 68, 10, asp_rgb(155, 155, 155));

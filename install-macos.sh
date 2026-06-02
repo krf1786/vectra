@@ -29,7 +29,7 @@ if [ -z "$INSTALL_DIR" ] || [ "$INSTALL_DIR" = "/" ] || [ "$INSTALL_DIR" = "$HOM
   exit 1
 fi
 
-echo "Acrylic Stack Preview - CEP dev install"
+echo "Vectra - CEP dev install"
 echo "Source: $SRC_DIR"
 echo
 
@@ -85,7 +85,7 @@ echo "Done."
 echo "Next:"
 echo "  1) Fully quit Illustrator if it's running (Cmd+Q)."
 echo "  2) Reopen Illustrator."
-echo "  3) Window > Extensions > Acrylic Stack Preview"
+echo "  3) Window > Extensions > Vectra"
 echo
 echo "If the panel is blank, open http://localhost:8088 in Chrome to debug,"
 echo "or check logs in ~/Library/Logs/CSXS/."
