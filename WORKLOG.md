@@ -15,6 +15,19 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.23.0 duplicate-path check; remove fonts + ping
+
+- Duplicate paths: asp_pathFingerprint (geometry sorted + fill/stroke sig),
+  asp_duplicatePathGroups, asp_countDuplicatePaths, asp_removeDuplicatePaths.
+  Preflight warns "N duplicate path(s) — same line stacked" with a "Remove
+  duplicates" fix (action removeDuplicates). Direction-insensitive; only exact
+  geometry+appearance matches dedup; skips compound sub-paths and guides. Logic
+  unit-tested.
+- Removed the missing-fonts feature: UI sub-block, handlers, asp_getMissingFonts,
+  js/fonts-data.js (68KB), fonts-data script tag, fonts CSS.
+- Removed the Ping button + handlePing (dev-only bridge test; bridge already
+  auto-loads + reports on open). Scan is now the sole toolbar button.
+
 ## 2026-06-02 — v0.22.0 UI: collapsible cards
 
 Reorganized 11 stacked sections into 5 collapsible <details> cards: Stack +

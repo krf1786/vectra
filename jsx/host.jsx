@@ -869,56 +869,6 @@ function asp_countClippedGroups(doc) {
 // (a locked/hidden mask can't be released), then repeatedly selects all and
 // runs Object > Clipping Mask > Release until none remain (handles nesting).
 // Reversible with a single Undo in Illustrator.
-// Collect every font name used in the document's text frames and report which
-// are missing (not available in app.fonts / app.textFonts). Returns a list of
-// { name, postscriptName, count } for each missing font family.
-function asp_getMissingFonts() {
-    try {
-        if (app.documents.length < 1) {
-            return asp_reply({ ok: false, error: "No Illustrator document is open." });
-        }
-        asp_ensureJSON();
-        var doc = app.activeDocument;
-        var missing = {};
-        var i;
-        var j;
-        var tf;
-        var ch;
-        var fontName;
-        var postName;
-
-        for (i = 0; i < doc.textFrames.length; i += 1) {
-            tf = doc.textFrames[i];
-            try {
-                for (j = 0; j < tf.characters.length; j += 1) {
-                    ch = tf.characters[j];
-                    try { fontName = ch.textRange.characterAttributes.textFont.name; } catch(e1) { fontName = null; }
-                    try { postName = ch.textRange.characterAttributes.textFont.postScriptName; } catch(e2) { postName = fontName; }
-                    if (!fontName) { continue; }
-                    // Check if the font is available.
-                    var available = false;
-                    try { app.textFonts.getByName(postName || fontName); available = true; } catch(eF) { available = false; }
-                    if (!available) {
-                        if (!missing[fontName]) { missing[fontName] = { name: fontName, postscriptName: postName || fontName, count: 0 }; }
-                        missing[fontName].count += 1;
-                    }
-                }
-            } catch(eTF) {}
-        }
-
-        var list = [];
-        var key;
-        for (key in missing) {
-            if (missing.hasOwnProperty(key)) { list.push(missing[key]); }
-        }
-        list.sort(function(a, b) { return b.count - a.count; });
-
-        return asp_reply({ ok: true, missing: list });
-    } catch (e) {
-        return asp_reply({ ok: false, error: e.toString() });
-    }
-}
-
 function asp_releaseAllClipMasks() {
     try {
         if (app.documents.length < 1) {
@@ -949,6 +899,95 @@ function asp_releaseAllClipMasks() {
             released: before - remaining,
             remaining: remaining
         });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// A short signature of a color, for duplicate-path comparison.
+function asp_colorSig(col) {
+    try {
+        if (!col) { return "none"; }
+        var tn = col.typename;
+        if (tn === "SpotColor") { return "spot:" + String(col.spot.name); }
+        if (tn === "CMYKColor") { return "cmyk:" + Math.round(col.cyan) + "," + Math.round(col.magenta) + "," + Math.round(col.yellow) + "," + Math.round(col.black); }
+        if (tn === "RGBColor") { return "rgb:" + Math.round(col.red) + "," + Math.round(col.green) + "," + Math.round(col.blue); }
+        if (tn === "GrayColor") { return "gray:" + Math.round(col.gray); }
+        return tn;
+    } catch (e) { return "?"; }
+}
+
+// Fingerprint a path by geometry + appearance, so only TRULY identical paths
+// (same points at the same place, same fill/stroke) are treated as duplicates.
+// Direction-insensitive (sorted points), so a line and its reverse still match.
+function asp_pathFingerprint(p) {
+    try {
+        if (p.guides) { return null; }
+        var pts = p.pathPoints;
+        if (!pts || pts.length < 2) { return null; }
+        var arr = [];
+        var i;
+        for (i = 0; i < pts.length; i += 1) {
+            var a = pts[i].anchor;
+            arr.push((Math.round(a[0] * 100) / 100) + "," + (Math.round(a[1] * 100) / 100));
+        }
+        arr.sort();
+        var fillSig = p.filled ? asp_colorSig(p.fillColor) : "no";
+        var strokeSig = p.stroked ? (asp_colorSig(p.strokeColor) + "@" + (Math.round((p.strokeWidth || 0) * 100) / 100)) : "no";
+        return (p.closed ? "C" : "O") + ":" + pts.length + ":" + arr.join(";") + ":f" + fillSig + ":s" + strokeSig;
+    } catch (e) { return null; }
+}
+
+// Group standalone paths (not sub-paths of a compound) by fingerprint.
+function asp_duplicatePathGroups(doc) {
+    var map = {};
+    var order = [];
+    var i;
+    for (i = 0; i < doc.pathItems.length; i += 1) {
+        var p = doc.pathItems[i];
+        try { if (p.parent && p.parent.typename === "CompoundPathItem") { continue; } } catch (eP) { continue; }
+        var fp = asp_pathFingerprint(p);
+        if (!fp) { continue; }
+        if (!map[fp]) { map[fp] = []; order.push(fp); }
+        map[fp].push(p);
+    }
+    return { map: map, order: order };
+}
+
+// How many paths could be removed as exact duplicates (extras beyond one each).
+function asp_countDuplicatePaths(doc) {
+    var g = asp_duplicatePathGroups(doc);
+    var n = 0;
+    var i;
+    for (i = 0; i < g.order.length; i += 1) {
+        var arr = g.map[g.order[i]];
+        if (arr.length > 1) { n += arr.length - 1; }
+    }
+    return n;
+}
+
+// Remove duplicate paths, keeping one of each identical set. Used by the
+// preflight "Remove duplicates" fix. Reversible with Undo.
+function asp_removeDuplicatePaths() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var g = asp_duplicatePathGroups(doc);
+        var removed = 0;
+        var i;
+        var j;
+        for (i = 0; i < g.order.length; i += 1) {
+            var arr = g.map[g.order[i]];
+            if (arr.length > 1) {
+                for (j = 1; j < arr.length; j += 1) {
+                    try { arr[j].remove(); removed += 1; } catch (eR) {}
+                }
+            }
+        }
+        return asp_reply({ ok: true, removed: removed });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -2507,6 +2546,13 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
     asp_checkMaterialSpots(doc, out, summary);
     asp_checkArtboardSizes(doc, stack, out, summary);
     asp_checkOverprints(doc, out, summary);
+
+    var dupPaths = asp_countDuplicatePaths(doc);
+    if (dupPaths > 0) {
+        asp_pfPush(out, summary, 0, "warn",
+            dupPaths + " duplicate path(s) — the same line is stacked on itself (double-cut risk).",
+            { fix: { action: "removeDuplicates" }, fixLabel: "Remove duplicates" });
+    }
 
     for (i = 0; i < layers.length; i += 1) {
         var rf = rowFounds[i] || {};

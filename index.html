@@ -8,12 +8,11 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Vectra</h1>
-      <span class="version">v0.22.0</span>
+      <span class="version">v0.23.0</span>
     </header>
 
     <div class="toolbar">
       <button id="scanBtn" class="primary">Scan</button>
-      <button id="pingBtn" title="Test the CEP bridge">Ping</button>
     </div>
 
     <details class="card" open>
@@ -48,14 +47,6 @@
         <div class="sub">
           <button id="releaseMasksBtn">Release all clipping masks</button>
           <p class="view-hint">Releases every clipping mask (unlocks layers first). Undo with Cmd+Z.</p>
-        </div>
-        <div class="sub">
-          <div class="sub-row">
-            <span class="sub-title">Missing fonts</span>
-            <span class="hint-inline" id="fontsSummary">Not checked</span>
-          </div>
-          <button id="checkFontsBtn">Check for missing fonts</button>
-          <div id="fontsList" class="fonts-list empty">Check which fonts in this document are missing.</div>
         </div>
       </div>
     </details>
@@ -123,7 +114,6 @@
   <script src="js/CSInterface.js"></script>
   <script src="js/theme.js"></script>
   <script src="js/bridge.js"></script>
-  <script src="js/fonts-data.js"></script>
   <script src="js/preflight-view.js"></script>
   <script src="js/main.js"></script>
 </body>
