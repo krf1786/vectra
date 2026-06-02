@@ -15,6 +15,15 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.20.0 match Illustrator UI theme
+
+New js/theme.js reads appSkinInfo.panelBackgroundColor via CSInterface and sets
+the CSS custom properties (--bg/--panel/--field/--border/--text/--muted, and
+--accent from systemHighlightColor) derived for light vs dark, so the panel
+matches whatever IL brightness is set. Re-applies on ThemeColorChanged. Loaded
+in both index.html and preflight.html. Verified derived palettes for all four IL
+brightness presets. (Everything was already CSS-var-driven, so no other changes.)
+
 ## 2026-06-02 — v0.19.1 Windows path hardening (verified)
 
 Hardened the json2.js Node read in bridge.js for Windows: decode %-escapes,
