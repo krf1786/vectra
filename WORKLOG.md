@@ -15,6 +15,18 @@ Reverse chronological. Append at milestones. Do not prune.
   differs from artboard 1's size (artboard-sourced stacks, tol 0.5pt).
 - Ink/render-order validator (#3) deferred pending the shop's order convention.
 
+## 2026-06-02 — v0.25.0 registration marks + full README
+
+- Registration marks: asp_addRegistrationMarks() adds 0.25" circles filled with
+  a "Register" spot (created as C0/0/0/100) to the ACTIVE artboard — one inset
+  0.5" into each corner + a 2nd mark 2" right of the top-left for orientation.
+  On a "Register" layer; re-run replaces only the active artboard's marks (by
+  center-in-rect). Button in Fix & prep. Uses doc.artboards.getActiveArtboardIndex,
+  pathItems.ellipse, reuses asp_findSpotByName/asp_makeCmyk/asp_centerInRect.
+- Rewrote README.md from the stale v0.2.0 scaffold to a full capabilities guide
+  (install Win/Mac, every feature + how to use, material table, build/packaging,
+  troubleshooting, folder layout).
+
 ## 2026-06-02 — v0.24.0 close open cut paths (fix)
 
 Added a "Close cut paths" fix on the existing open-cut-path preflight finding.

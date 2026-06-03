@@ -904,6 +904,79 @@ function asp_releaseAllClipMasks() {
     }
 }
 
+// Add registration marks to the ACTIVE artboard: 0.25" 100%-black circles
+// filled with a spot named "Register" (created/refreshed as C0 M0 Y0 K100),
+// one inset into each corner, plus a 2nd mark 2" right of the top-left one (so
+// orientation is unambiguous). Marks live on a "Register" layer; re-running
+// replaces only this artboard's marks. Reversible with Undo.
+function asp_addRegistrationMarks() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+
+        // Register spot (100% black).
+        var spot = asp_findSpotByName(doc, "Register");
+        if (!spot) {
+            spot = doc.spots.add();
+            spot.name = "Register";
+            try { spot.colorType = ColorModel.SPOT; } catch (eT) {}
+        }
+        spot.color = asp_makeCmyk(0, 0, 0, 100);
+
+        // Register layer (reuse if present).
+        var layer = null;
+        var i;
+        for (i = 0; i < doc.layers.length; i += 1) {
+            if (String(doc.layers[i].name) === "Register") { layer = doc.layers[i]; break; }
+        }
+        if (!layer) { layer = doc.layers.add(); layer.name = "Register"; }
+        try { layer.visible = true; layer.locked = false; } catch (eL) {}
+        try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+
+        // Active artboard bounds.
+        var idx = doc.artboards.getActiveArtboardIndex();
+        var r = doc.artboards[idx].artboardRect; // [L, T, R, B], y-up
+        var L = r[0], T = r[1], R = r[2], B = r[3];
+
+        // Clear any existing marks on this artboard (leave other artboards').
+        for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
+            try { if (asp_centerInRect(layer.pageItems[i], r)) { layer.pageItems[i].remove(); } } catch (eR) {}
+        }
+
+        var inset = 0.5 * 72;
+        var d = 0.25 * 72;
+        var two = 2 * 72;
+        var centers = [
+            [L + inset, T - inset],         // top-left
+            [L + inset + two, T - inset],   // 2nd, 2" right of top-left
+            [R - inset, T - inset],         // top-right
+            [L + inset, B + inset],         // bottom-left
+            [R - inset, B + inset]          // bottom-right
+        ];
+
+        var j;
+        for (j = 0; j < centers.length; j += 1) {
+            var cx = centers[j][0];
+            var cy = centers[j][1];
+            var c = layer.pathItems.ellipse(cy + d / 2, cx - d / 2, d, d); // top, left, w, h
+            c.stroked = false;
+            c.filled = true;
+            var sc = new SpotColor();
+            sc.spot = spot;
+            sc.tint = 100;
+            c.fillColor = sc;
+            c.name = "Register " + (j + 1);
+        }
+
+        return asp_reply({ ok: true, count: centers.length, artboard: idx + 1 });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Distance between a path's first and last anchor (its "open gap").
 function asp_pathEndGap(p) {
     try {

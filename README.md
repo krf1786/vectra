@@ -1,88 +1,196 @@
-# Acrylic Stack Preview (CEP)
+# Vectra
 
-CEP extension for Adobe Illustrator that renders multi-layer acrylic plaques as
-3D technical illustrations from your production files.
+A panel for Adobe Illustrator that preps acrylic print-and-cut files for
+RasterLink: it scans a multi-layer/multi-artboard job, preflights it for the
+errors that bite at the RIP, and gives one-click fixes — plus swatch setup,
+registration marks, per-sheet export, material usage/nesting estimates, and a
+hole-alignment overlay.
 
-**Status:** v0.2.0 — CEP scaffold + working panel↔Illustrator bridge
-(steps 1–2 of build plan). No scanner/renderer yet.
+It's a CEP extension (HTML/JS panel ↔ Illustrator's ExtendScript engine). Works
+on Illustrator 2022+ (Windows and macOS).
 
-## Why CEP (not UXP)
+---
 
-As of 2026, Illustrator's UXP is internal to Adobe and not open to third-party
-developers — UXP Developer Tool shows Illustrator as "App not supported." CEP is
-the only public framework for third-party Illustrator panels today. It runs an
-HTML/JS panel in an embedded Chromium webview that talks to Illustrator's
-ExtendScript engine via the CSInterface bridge.
+## Install
 
-## What this version does
+### Windows (recommended: the bundle)
+1. Get **`vectra-windows.zip`** and unzip it (keep the 3 files together).
+2. Double-click **`install-windows.bat`** (if SmartScreen warns: *More info →
+   Run anyway*). No admin rights needed.
+3. Fully quit and reopen Illustrator → **Window → Extensions → Vectra**.
 
-- Installs as a dockable panel: **Window → Extensions → Acrylic Stack Preview**
-- "Ping Illustrator" button round-trips through the CSInterface bridge and
-  returns the app name, version, active document, artboard count, layer count
-- Proves the full pipeline works before we port the scanner/renderer logic
+### Mac or Windows: via a ZXP installer
+Install **Anastasiy's Extension Manager** (<https://install.anastasiy.com/>) and
+drag **`vectra.zxp`** onto it. (Avoid the Elements "ZXP Installer" — it rejects
+valid packages.) If it warns the publisher is self-signed, install anyway.
 
-## Install (macOS, dev mode)
+### macOS (developer install from source)
+From the project folder: `bash install-macos.sh`, then fully restart
+Illustrator. This enables CEP debug mode and copies the extension into
+`~/Library/Application Support/Adobe/CEP/extensions/`.
 
-1. Unzip this folder somewhere stable (e.g. `~/dev/acrylic-stack-cep`).
-   Don't run it from Downloads if you might delete it — the install symlinks
-   to wherever it lives.
-2. Open Terminal, `cd` into the folder, and run:
+There's also a second panel, **Vectra Preflight** (Window → Extensions), a
+standalone preflight-only view.
 
-   ```bash
-   ./install-macos.sh
-   ```
+---
 
-   This:
-   - Enables unsigned CEP extensions (`PlayerDebugMode` for CSXS 11 **and** 12 —
-     Illustrator 29.5+/30.x uses CSXS.12)
-   - Flushes the macOS preferences cache so it takes effect now
-   - Symlinks this folder into `~/Library/Application Support/Adobe/CEP/extensions/`
+## The panel at a glance
 
-3. **Fully quit** Illustrator (Cmd+Q) if it's open, then reopen it.
-4. **Window → Extensions → Acrylic Stack Preview**
-5. Click **Ping Illustrator**. You should see app/doc info appear.
+Click **Scan** at the top. The panel is organized into collapsible cards:
+
+- **Stack** – the scanned sheets and each one's colors.
+- **Preflight** – issues found, each with a fix button where applicable.
+- **Fix & prep** – install swatches, release masks, add registration marks.
+- **Output** – export per-sheet PDFs, usage report, nesting estimate.
+- **Alignment check** – overlay artboards to verify hole alignment.
+
+The panel matches Illustrator's UI brightness automatically.
+
+---
+
+## Capabilities
+
+### Scan
+**Scan** reads the document (auto-detects whether your sheets are separate
+**artboards** or **layers**) and lists each sheet. Under each sheet it shows the
+**colors** used — spot and process — with swatches, sizes, and cut length.
+Preflight runs automatically right after a scan.
+
+### Preflight (with one-click fixes)
+Findings are grouped by **Document** and by **Sheet**. Levels are ERROR / WARN /
+INFO. Many findings have a **Fix** and/or **Select** button:
+
+- **Material spot names** – every spot is checked against the material list.
+  Wrong case/spacing → **ERROR** with **Rename**; a misspelling or even a
+  differently-named spot whose CMYK matches a material (e.g. "glossy gold" →
+  *Mirror gold gloss*) → **WARN** with **Rename**.
+- **Spot CMYK build** – an exact-named material whose CMYK is off from the
+  reference → **WARN** with **Fix CMYK**.
+- **Overprint** – White/Clear fills and cut strokes that don't overprint (they'd
+  knock out the layers beneath) → **WARN** with **Set overprint**.
+- **Open cut paths** – cut contours that aren't closed → **ERROR** with **Close
+  cut paths** (auto-closes small end-gaps; flags large gaps to fix by hand).
+- **Duplicate paths** – the same line stacked on itself (double-cut risk) →
+  **WARN** with **Remove duplicates** (matches identical geometry + appearance,
+  direction-insensitive).
+- **Cut path per sheet** – warns if a sheet has no named cut path, or the cut is
+  a process color instead of a spot, or the cut spot isn't `CutContour`.
+- **Artboard sizes** – warns if artboards aren't all the same size (sheets won't
+  register).
+- **Document color mode** – warns if the document is RGB.
+- **Print quality** – flags missing/broken links, RGB objects in a CMYK doc,
+  live (un-outlined) text, and raster/placed images (verify resolution).
+- **Ink order** – an INFO line per sheet showing the bottom→top order of inks
+  found (Color → White → Clear → Cut). Reported, not enforced.
+- **Material spots present** – an INFO line listing the recognized materials.
+- **Select** – on spot findings, selects the offending objects on the artboard.
+
+### Fix & prep
+- **Install / fix material swatches** – adds every canonical spot to the
+  document's Swatches with the correct name + CMYK (or corrects existing ones):
+  all materials, plus **CutContour**, **White**, and **Clear**. White/Clear are
+  name-driven for RasterLink — set their 100% ink densities in the RIP; the
+  swatch CMYK is only an on-screen preview.
+- **Release all clipping masks** – releases every clipping mask in the document
+  (unlocks/shows layers first). Undo with Cmd/Ctrl+Z.
+- **Add registration marks** – adds 0.25″ circles filled with a **Register**
+  spot (created as 100% black) to the **active artboard**: one inset 0.5″ into
+  each corner, plus a 2nd mark 2″ right of the top-left one so orientation is
+  unambiguous. They go on a **Register** layer; re-running replaces just that
+  artboard's marks.
+
+### Output
+- **Export per-sheet PDFs** – saves each artboard as its own print-ready PDF
+  (cropped to that sheet) into a `<filename> - sheets` folder next to your
+  document, for RasterLink handoff. Your working file is left untouched (save it
+  first).
+- **Usage report** – a per-sheet table of size, area, cut length, and material,
+  with totals by material. **Copy CSV** puts it on the clipboard for quoting.
+- **Nesting** – estimates how many stock sheets a run needs. Set **stock size**
+  (defaults to 36×48), **gap**, **quantity**, and **rotation**; it bin-packs the
+  parts and reports sheets needed + a visual layout per sheet.
+
+### Alignment check
+**Stack artboards into overlay** flattens every artboard's vector paths onto one
+new artboard at a common origin, color-coded per layer (artboard 1 = bottom), so
+you can confirm holes line up across the stack and hardware will fit. Tick **Cut
+paths only** to overlay just the cut geometry.
+
+---
+
+## Material spot list
+
+The canonical materials (name + reference CMYK) live at the top of
+`jsx/host.jsx` in `ASP_MATERIAL_SPOTS`. RasterLink matches spots by **exact
+name**, so these must match your swatch library precisely. Defaults:
+
+| Spot | CMYK |
+|---|---|
+| Black Gloss | C100 M100 Y79 K58 |
+| Black Matt | C100 M100 Y100 K0 |
+| Mirror gold gloss | C0 M13 Y60 K20 |
+| Mirror gold Matt | C0 M13 Y60 K5 |
+| Mirror Silver Gloss | C0 M0 Y0 K35 |
+| Mirror Silver Matt | C0 M0 Y0 K20 |
+| SC White | C10 M0 Y0 K0 |
+| White Gloss | C0 M10 Y0 K0 |
+| Acrylic Gold | C0 M20 Y80 K30 |
+| Gloss | *(name only)* |
+
+Plus special spots: **CutContour** (C0 M100 Y0 K0), **White**, **Clear**, and
+**Register** (100% black). To change names/values, edit those constants and
+rebuild (see below).
+
+---
+
+## Building / packaging (for the maintainer)
+
+- **Push a code change to the live Mac panel:** `bash install-macos.sh`, restart
+  Illustrator.
+- **Make a distributable package:** `bash build-zxp.sh` → `dist/vectra.zxp`
+  (signed). The signing tool + self-signed cert live in `tools/` (gitignored);
+  cert password is in `build-zxp.sh`.
+- **Windows bundle:** zip `dist/vectra.zxp` + `install-windows.bat` +
+  `WINDOWS-INSTALL.md` together (that's `dist/vectra-windows.zip`).
+
+---
 
 ## Troubleshooting
 
-- **Panel not in the Extensions menu:** PlayerDebugMode didn't take. Re-run the
-  install script and fully restart Illustrator. Confirm with:
-  `defaults read com.adobe.CSXS.12 PlayerDebugMode` → should print `1`.
-- **Panel loads but is blank / Ping does nothing:** open Chrome to
-  <http://localhost:8088> to inspect the panel's console (the `.debug` file
-  exposes it on port 8088). Check `~/Library/Logs/CSXS/` for load errors.
-- **"Bridge error: host function not found":** host.jsx didn't load. The panel
-  loads it on startup via `$.evalFile`; check the path in the debug console.
+- **Not in the Extensions menu** – fully quit Illustrator (not just the panel)
+  and reopen. On a manual/dev install, debug mode must be enabled (the installers
+  handle this).
+- **Panel loads, "Ping/Scan" errors** – the panel prints specific causes/paths
+  in the status bar; read that message. Remote-debug console is at
+  <http://localhost:8088> (the `.debug` ports).
+- **Newly installed font still shows missing** – Illustrator only loads fonts at
+  startup; quit and reopen.
+- **Export says "save the document first"** – per-sheet export requires a saved
+  file so your working copy stays intact.
+
+---
 
 ## Folder layout
 
 ```
-acrylic-stack-cep/
-├── CSXS/
-│   └── manifest.xml      # host range [26.0,99.9], panel entry, CEF flags
-├── index.html            # panel markup (bridge-test UI for now)
-├── styles.css            # dark theme
+vectra/  (repo: acrylic-stack-cep)
+├── CSXS/manifest.xml      # extension manifest (panel + preflight)
+├── index.html             # main panel
+├── preflight.html         # standalone preflight panel
+├── styles.css             # theme + layout
 ├── js/
-│   ├── CSInterface.js    # Adobe bridge library (v11, vendored)
-│   └── main.js           # panel controller, evalScript calls
+│   ├── main.js            # panel controller
+│   ├── bridge.js          # CEP↔ExtendScript bridge (shared)
+│   ├── theme.js           # match Illustrator UI brightness
+│   ├── preflight-view.js  # preflight results renderer (shared)
+│   ├── preflight.js       # standalone preflight controller
+│   └── CSInterface.js     # Adobe bridge library (vendored)
 ├── jsx/
-│   ├── host.jsx          # ExtendScript — asp_ping() for now
-│   └── json2.js          # JSON polyfill (used from step 3)
-├── .debug                # remote-debug on port 8088
-├── install-macos.sh      # debug mode + symlink installer
-└── README.md
+│   ├── host.jsx           # all ExtendScript host functions
+│   └── json2.js           # JSON polyfill
+├── install-macos.sh       # dev install (Mac)
+├── install-windows.bat    # double-click install (Windows)
+├── build-zxp.sh           # package + sign the .zxp
+├── WINDOWS-INSTALL.md     # recipient instructions
+└── WORKLOG.md             # detailed change history
 ```
-
-## Next steps (from build plan)
-
-3. Port `scanDocument` into host.jsx, return stack model as JSON, list in panel
-4. Per-layer config UI (thickness, substrate, 1st/2nd side, metallic, topcoat)
-5. Renderer (iso / perspective / exploded) → new artboard
-6. Persistence + PNG export
-
-## Note on distribution
-
-For shop-floor install on other Macs without Terminal steps, the production path
-is packaging as a signed `.zxp` (via Adobe's ZXPSignCmd + a self-signed cert) and
-installing with a tool like Anastasiy's Extension Manager / ZXPInstaller. We'll
-tackle that after the tool works. This unresolved-distribution problem is the
-same one you hit with JobFolderCreator — noted for later.

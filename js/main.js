@@ -30,7 +30,7 @@
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
-      "asp_removeDuplicatePaths", "asp_closeOpenCutPaths"
+      "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks"
     ]
   });
   var cs = bridge.cs;
@@ -272,6 +272,17 @@
         return;
       }
       setStatus("Exported " + data.count + " PDF(s) to: " + data.folder, "success");
+    });
+  }
+
+  function handleRegMarks() {
+    setStatus("Adding registration marks...");
+    hostCall("asp_addRegistrationMarks()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Registration marks failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Added " + data.count + " registration mark(s) to artboard " + data.artboard + ".", "success");
     });
   }
 
@@ -717,6 +728,7 @@
     $("#scanBtn").addEventListener("click", handleScan);
     $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
+    $("#regMarksBtn").addEventListener("click", handleRegMarks);
     $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
     $("#reportBtn").addEventListener("click", handleReport);
