@@ -30,7 +30,8 @@
       "asp_installMaterialSwatches", "asp_renameSpot", "asp_setSpotCmyk",
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
-      "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks"
+      "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks",
+      "asp_createWhiteUnderbase"
     ]
   });
   var cs = bridge.cs;
@@ -272,6 +273,19 @@
         return;
       }
       setStatus("Exported " + data.count + " PDF(s) to: " + data.folder, "success");
+    });
+  }
+
+  function handleWhiteUnderbase() {
+    setStatus("Creating white underbase...");
+    hostCall("asp_createWhiteUnderbase()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("White underbase failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      var msg = "White underbase created from " + data.count + " object(s).";
+      if (data.offsetApplied === false) { msg += " (Offset couldn't be applied — check the shape.)"; }
+      setStatus(msg, data.offsetApplied === false ? "error" : "success");
     });
   }
 
@@ -728,6 +742,7 @@
     $("#scanBtn").addEventListener("click", handleScan);
     $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
+    $("#whiteUnderbaseBtn").addEventListener("click", handleWhiteUnderbase);
     $("#regMarksBtn").addEventListener("click", handleRegMarks);
     $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);

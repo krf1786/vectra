@@ -412,6 +412,100 @@ function asp_makeCmyk(c, m, y, k) {
     return col;
 }
 
+// Get a top-level layer by name, creating it if missing.
+function asp_getOrCreateLayer(doc, name) {
+    var i;
+    for (i = 0; i < doc.layers.length; i += 1) {
+        if (String(doc.layers[i].name) === name) { return doc.layers[i]; }
+    }
+    var L = doc.layers.add();
+    L.name = name;
+    return L;
+}
+
+// Set fill (and clear stroke) on a path/compound/text, recursing into groups.
+function asp_setFillDeep(item, fill) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    if (tn === "PathItem") {
+        try { item.filled = true; item.fillColor = fill; item.stroked = false; } catch (e1) {}
+    } else if (tn === "CompoundPathItem") {
+        try {
+            var k;
+            for (k = 0; k < item.pathItems.length; k += 1) {
+                item.pathItems[k].filled = true; item.pathItems[k].fillColor = fill; item.pathItems[k].stroked = false;
+            }
+        } catch (e2) {}
+    } else if (tn === "GroupItem") {
+        try {
+            var j;
+            for (j = 0; j < item.pageItems.length; j += 1) { asp_setFillDeep(item.pageItems[j], fill); }
+        } catch (e3) {}
+    } else if (tn === "TextFrame") {
+        try { item.textRange.characterAttributes.fillColor = fill; } catch (e4) {}
+    }
+}
+
+// Build a white underbase from the current selection: duplicate it onto a
+// "White" layer (sent to back), fill 100% cyan (the white-plate indicator), and
+// inset the outline by 0.1 mm (Offset Path -0.283 pt, then expand) so the white
+// never bleeds past the ink. Reversible with Undo.
+function asp_createWhiteUnderbase() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var sel = doc.selection;
+        if (!sel || sel.length === 0) {
+            return asp_reply({ ok: false, error: "Select the artwork first, then create the white underbase." });
+        }
+
+        var layer = asp_getOrCreateLayer(doc, "White");
+        try { layer.visible = true; layer.locked = false; } catch (eL) {}
+
+        var cyan = asp_makeCmyk(100, 0, 0, 0);
+        var group = layer.groupItems.add();
+        group.name = "White underbase";
+
+        var count = 0;
+        var i;
+        for (i = 0; i < sel.length; i += 1) {
+            var dup = null;
+            try { dup = sel[i].duplicate(group, ElementPlacement.PLACEATEND); } catch (eD) { dup = null; }
+            if (dup) { count += 1; }
+        }
+        if (count === 0) {
+            try { group.remove(); } catch (eG) {}
+            return asp_reply({ ok: false, error: "Could not duplicate the selection." });
+        }
+
+        asp_setFillDeep(group, cyan);
+
+        // Inside offset of 0.1 mm (negative = inset). 1 mm = 2.834645669 pt.
+        var ofst = -0.1 * 2.834645669;
+        var offsetApplied = true;
+        try {
+            group.applyEffect('<LiveEffect name="Adobe Offset Path"><Dict data="R mlim 4 R ofst ' + ofst + ' I jntp 1 "/></LiveEffect>');
+        } catch (eE) { offsetApplied = false; }
+        // Expand the offset effect into real geometry.
+        try {
+            doc.selection = null;
+            group.selected = true;
+            app.executeMenuCommand("expandStyle");
+            doc.selection = null;
+        } catch (eX) {}
+
+        // Keep the white plate behind the artwork.
+        try { layer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eZ) {}
+
+        return asp_reply({ ok: true, count: count, offsetApplied: offsetApplied });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Add or correct the canonical material spots (those with a CMYK build) in the
 // document's swatch palette. Existing spots are updated to the reference build;
 // missing ones are created as SPOT colorType.
@@ -930,29 +1024,34 @@ function asp_addRegistrationMarks() {
         }
         spot.color = asp_makeCmyk(0, 0, 0, 100);
 
-        // Register layer (reuse if present).
-        var layer = null;
+        // Register layer (dots) + White layer (camera-readable backing on clear).
         var i;
-        for (i = 0; i < doc.layers.length; i += 1) {
-            if (String(doc.layers[i].name) === "Register") { layer = doc.layers[i]; break; }
-        }
-        if (!layer) { layer = doc.layers.add(); layer.name = "Register"; }
+        var layer = asp_getOrCreateLayer(doc, "Register");
+        var whiteLayer = asp_getOrCreateLayer(doc, "White");
         try { layer.visible = true; layer.locked = false; } catch (eL) {}
-        try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+        try { whiteLayer.visible = true; whiteLayer.locked = false; } catch (eW) {}
 
         // Active artboard bounds.
         var idx = doc.artboards.getActiveArtboardIndex();
         var r = doc.artboards[idx].artboardRect; // [L, T, R, B], y-up
         var L = r[0], T = r[1], R = r[2], B = r[3];
 
-        // Clear any existing marks on this artboard (leave other artboards').
+        // Clear existing marks on this artboard (dots + their white backings).
         for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
             try { if (asp_centerInRect(layer.pageItems[i], r)) { layer.pageItems[i].remove(); } } catch (eR) {}
         }
+        for (i = whiteLayer.pageItems.length - 1; i >= 0; i -= 1) {
+            try {
+                var wi = whiteLayer.pageItems[i];
+                if (String(wi.name).indexOf("Reg white") === 0 && asp_centerInRect(wi, r)) { wi.remove(); }
+            } catch (eRW) {}
+        }
 
         var inset = 0.5 * 72;
-        var d = 0.25 * 72;
+        var d = 0.25 * 72;        // black dot diameter
+        var dW = 0.625 * 72;      // white backing diameter
         var two = 2 * 72;
+        var white = asp_makeCmyk(100, 0, 0, 0); // white-plate indicator
         var centers = [
             [L + inset, T - inset],         // top-left
             [L + inset + two, T - inset],   // 2nd, 2" right of top-left
@@ -965,6 +1064,13 @@ function asp_addRegistrationMarks() {
         for (j = 0; j < centers.length; j += 1) {
             var cx = centers[j][0];
             var cy = centers[j][1];
+            // White backing circle (on White layer, behind).
+            var wc = whiteLayer.pathItems.ellipse(cy + dW / 2, cx - dW / 2, dW, dW);
+            wc.stroked = false;
+            wc.filled = true;
+            wc.fillColor = white;
+            wc.name = "Reg white " + (j + 1);
+            // Black registration dot (on Register layer, in front).
             var c = layer.pathItems.ellipse(cy + d / 2, cx - d / 2, d, d); // top, left, w, h
             c.stroked = false;
             c.filled = true;
@@ -974,6 +1080,10 @@ function asp_addRegistrationMarks() {
             c.fillColor = sc;
             c.name = "Register " + (j + 1);
         }
+
+        // White plate behind, Register dots in front.
+        try { whiteLayer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eZW) {}
+        try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
 
         return asp_reply({ ok: true, count: centers.length, artboard: idx + 1 });
     } catch (e) {
@@ -3624,7 +3734,7 @@ function asp_scanLayers(doc) {
         // sheet) and skip top-level guide layers that are themselves a
         // cutline/outline (they define shape, they are not their own sheet).
         if (name === ASP_PREVIEW_LAYER_NAME || name === ASP_OVERLAY_LAYER_NAME ||
-            name === "Register" || asp_isNamedSilhouette(name)) {
+            name === "Register" || name === "White" || asp_isNamedSilhouette(name)) {
             continue;
         }
 

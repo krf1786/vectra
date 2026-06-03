@@ -27,6 +27,18 @@ Reverse chronological. Append at milestones. Do not prune.
   (install Win/Mac, every feature + how to use, material table, build/packaging,
   troubleshooting, folder layout).
 
+## 2026-06-02 — v0.26.0 white underbase + white backing on reg marks
+
+- White underbase: asp_createWhiteUnderbase() duplicates the selection onto a
+  "White" layer (sent to back), fills 100% cyan deep (asp_setFillDeep), and insets
+  0.1mm via Offset Path live effect (applyEffect XML, ofst -0.283pt, jntp round)
+  then expandStyle. Button in Fix & prep. Helper asp_getOrCreateLayer.
+- Reg marks: each 0.25" black dot now gets a concentric 0.625" white backing
+  circle (100% cyan) on the "White" layer behind it (so cameras read dots on
+  clear acrylic). White layer sent to back, Register to front. Re-run clears
+  "Reg white *" backings on the artboard too.
+- scanLayers now also skips the "White" layer as a sheet (layer-source mode).
+
 ## 2026-06-02 — v0.25.3 exclude generated artboards/layers from sheet ops
 
 The alignment-overlay artboard ("Alignment Check") and old preview artboard are

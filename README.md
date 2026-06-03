@@ -93,11 +93,16 @@ INFO. Many findings have a **Fix** and/or **Select** button:
   swatch CMYK is only an on-screen preview.
 - **Release all clipping masks** – releases every clipping mask in the document
   (unlocks/shows layers first). Undo with Cmd/Ctrl+Z.
-- **Add registration marks** – adds 0.25″ circles filled with a **Register**
-  spot (created as 100% black) to the **active artboard**: one inset 0.5″ into
-  each corner, plus a 2nd mark 2″ right of the top-left one so orientation is
-  unambiguous. They go on a **Register** layer; re-running replaces just that
-  artboard's marks.
+- **Create white underbase** – duplicates the current selection onto a **White**
+  layer (sent to back), fills it **100% cyan** (the white-plate indicator), and
+  insets it **0.1 mm** (Offset Path, expanded) so the white doesn't bleed past
+  the ink. Select the artwork first.
+- **Add registration marks** – adds 0.25″ **Register** (100% black) dots to the
+  **active artboard**: one inset 0.5″ into each corner, plus a 2nd mark 2″ right
+  of the top-left for orientation. Each dot gets a concentric **0.625″ white
+  backing circle** (100% cyan, on the **White** layer, behind the dot) so cameras
+  can read the dot on clear acrylic. Dots live on a **Register** layer;
+  re-running replaces just that artboard's marks.
 
 ### Output
 - **Export per-sheet PDFs** – saves each artboard as its own print-ready PDF
