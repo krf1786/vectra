@@ -3099,7 +3099,7 @@ function asp_checkMaterialSpots(doc, out, summary) {
         var spotObj = spots[i];
         var s = String(spotObj.name);
         var sn = asp_normName(s);
-        if (sn === "" || sn === "[registration]") { continue; }
+        if (sn === "" || sn === "[registration]" || sn === "register") { continue; }
         if (asp_isCutSpotName(s)) { continue; }
         if (asp_isSpecialSpotName(s)) { continue; }
 
