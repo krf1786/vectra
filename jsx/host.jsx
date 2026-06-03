@@ -29,7 +29,6 @@ var ASP_MATERIAL_SPOTS = [
     { name: "Mirror gold Matt",    c: 0,   m: 13,  y: 60,  k: 5  },
     { name: "Mirror Silver Gloss", c: 0,   m: 0,   y: 0,   k: 35 },
     { name: "Mirror Silver Matt",  c: 0,   m: 0,   y: 0,   k: 20 },
-    { name: "SC White",            c: 10,  m: 0,   y: 0,   k: 0  },
     { name: "White Gloss",         c: 0,   m: 10,  y: 0,   k: 0  },
     { name: "Acrylic Gold",        c: 0,   m: 20,  y: 80,  k: 30 },
     { name: "Gloss" }
@@ -47,7 +46,7 @@ var ASP_CUT_SPOT = { name: "CutContour", c: 0, m: 100, y: 0, k: 0 };
 // actual 100% density per unit is set in RasterLink's Special Colour settings.
 // Kept out of material validation/inference (recognized by name below).
 var ASP_SPECIAL_SPOTS = [
-    { name: "White", c: 20, m: 0,  y: 0, k: 0 },
+    { name: "White", c: 10, m: 0,  y: 0, k: 0 },
     { name: "Clear", c: 0,  m: 0,  y: 0, k: 20 }
 ];
 
@@ -546,6 +545,8 @@ function asp_installMaterialSwatches() {
             var m = toInstall[i];
             var existing = asp_findSpotByName(doc, m.name);
             if (existing) {
+                // Re-assert spot type in case it was previously created as process.
+                try { existing.colorType = ColorModel.SPOT; } catch (eUT) {}
                 existing.color = asp_makeCmyk(m.c, m.m, m.y, m.k);
                 updated += 1;
             } else {
