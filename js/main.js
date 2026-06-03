@@ -31,7 +31,7 @@
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
       "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks",
-      "asp_createWhiteUnderbase"
+      "asp_createWhiteUnderbase", "asp_exportCutFile"
     ]
   });
   var cs = bridge.cs;
@@ -262,6 +262,18 @@
         ("Selected " + data.count + " object(s) using '" + locate.name + "'.") :
         ("No objects use '" + locate.name + "' (it may be an unused swatch)."),
         data.count > 0 ? "success" : "");
+    });
+  }
+
+  function handleExportCut() {
+    setStatus("Exporting cut file...");
+    hostCall("asp_exportCutFile()", function (data, reply) {
+      if (!data || !data.ok) {
+        if (data && data.cancelled) { setStatus("Cut file export cancelled."); return; }
+        setStatus("Cut file export failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Cut file saved (" + data.count + " object(s)): " + data.path, "success");
     });
   }
 
@@ -741,6 +753,7 @@
 
     $("#scanBtn").addEventListener("click", handleScan);
     $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
+    $("#exportCutBtn").addEventListener("click", handleExportCut);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
     $("#whiteUnderbaseBtn").addEventListener("click", handleWhiteUnderbase);
     $("#regMarksBtn").addEventListener("click", handleRegMarks);

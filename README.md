@@ -109,6 +109,11 @@ INFO. Many findings have a **Fix** and/or **Select** button:
   (cropped to that sheet) into a `<filename> - sheets` folder next to your
   document, for RasterLink handoff. Your working file is left untouched (save it
   first).
+- **Export Cut File** – saves a copy containing only the **CutContour** paths and
+  the **Register** dots (no art, no white backing), via a Save As dialog,
+  defaulting to `<filename>_CUT`. Artboards are preserved so cut positions match.
+  Format follows the extension you choose (.ai / .pdf / .eps). Your original is
+  never overwritten.
 - **Usage report** – a per-sheet table of size, area, cut length, and material,
   with totals by material. **Copy CSV** puts it on the clipboard for quoting.
 - **Nesting** – estimates how many stock sheets a run needs. Set **stock size**

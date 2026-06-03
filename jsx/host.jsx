@@ -915,6 +915,103 @@ function asp_sanitizeFilename(s) {
 
 function asp_pad2(n) { return n < 10 ? "0" + n : String(n); }
 
+// Export a cut-only file: a copy of the document containing ONLY the CutContour
+// paths and the Register dots (no print art, no white backing), saved to a path
+// the user picks (defaulting to <name>_CUT.ai). Artboards are preserved so cut
+// positions match. Non-destructive: the original on disk is never overwritten —
+// the doc is stripped in memory, saved to the chosen path, then the original is
+// reopened. Format follows the chosen extension (.ai / .pdf / .eps).
+function asp_exportCutFile() {
+    var origFile = null;
+    var modified = false;
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        if (!doc.saved) {
+            return asp_reply({ ok: false, error: "Save your document (Ctrl/Cmd+S) before exporting the cut file." });
+        }
+        origFile = doc.fullName;
+        if (!origFile || !origFile.exists) {
+            return asp_reply({ ok: false, error: "Save the document to disk first." });
+        }
+
+        var base = String(doc.name).replace(/\.[^.]+$/, "");
+        var defFile = new File(origFile.parent.fsName + "/" + base + "_CUT.ai");
+        var chosen = defFile.saveDlg("Save cut file (CutContour + Register only)");
+        if (!chosen) { return asp_reply({ ok: false, cancelled: true, error: "Cancelled." }); }
+
+        var nm = String(chosen.name).toLowerCase();
+        var fmt = "ai";
+        if (/\.pdf$/.test(nm)) { fmt = "pdf"; }
+        else if (/\.eps$/.test(nm)) { fmt = "eps"; }
+
+        // Unlock/show everything so keepers can be moved.
+        var i;
+        for (i = 0; i < doc.layers.length; i += 1) {
+            try { doc.layers[i].locked = false; doc.layers[i].visible = true; } catch (eL) {}
+        }
+
+        // Collect keepers: cut paths + Register-spot dots.
+        var keepers = [];
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            var p = doc.pathItems[i];
+            var child = false;
+            try { child = (p.parent && p.parent.typename === "CompoundPathItem"); } catch (eP) {}
+            if (child) { continue; }
+            var keep = false;
+            try { keep = asp_itemIsCut(p) || asp_itemUsesSpot(p, "Register"); } catch (eK) {}
+            if (keep) { keepers.push(p); }
+        }
+        for (i = 0; i < doc.compoundPathItems.length; i += 1) {
+            var c = doc.compoundPathItems[i];
+            try { if (asp_itemIsCut(c)) { keepers.push(c); } } catch (eC) {}
+        }
+        if (keepers.length === 0) {
+            return asp_reply({ ok: false, error: "No CutContour paths or Register dots found to export." });
+        }
+
+        modified = true;
+        var cutLayer = doc.layers.add();
+        cutLayer.name = "CUT";
+        for (i = 0; i < keepers.length; i += 1) {
+            try { keepers[i].move(cutLayer, ElementPlacement.PLACEATEND); } catch (eM) {}
+        }
+        // Remove everything else.
+        for (i = doc.layers.length - 1; i >= 0; i -= 1) {
+            if (doc.layers[i] !== cutLayer) { try { doc.layers[i].remove(); } catch (eR) {}}
+        }
+
+        if (fmt === "pdf") {
+            var po = new PDFSaveOptions();
+            try { po.viewAfterSaving = false; } catch (eV) {}
+            doc.saveAs(chosen, po);
+        } else if (fmt === "eps") {
+            doc.saveAs(chosen, new EPSSaveOptions());
+        } else {
+            doc.saveAs(chosen, new IllustratorSaveOptions());
+        }
+
+        var savedPath = chosen.fsName;
+        var savedCount = keepers.length;
+
+        // Discard the stripped in-memory doc and reopen the pristine original.
+        doc.close(SaveOptions.DONOTSAVECHANGES);
+        app.open(origFile);
+
+        return asp_reply({ ok: true, path: savedPath, count: savedCount });
+    } catch (e) {
+        // Best-effort restore so the working file isn't left stripped.
+        if (modified) {
+            try { app.activeDocument.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+            try { if (origFile) { app.open(origFile); } } catch (e3) {}
+        }
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Export each artboard as its own print-ready PDF (cropped to that artboard)
 // into a "<docname> - sheets" folder beside the document, for RasterLink
 // handoff. Non-destructive: after writing the PDFs it re-saves the working .ai

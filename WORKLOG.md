@@ -27,6 +27,16 @@ Reverse chronological. Append at milestones. Do not prune.
   (install Win/Mac, every feature + how to use, material table, build/packaging,
   troubleshooting, folder layout).
 
+## 2026-06-02 — v0.27.0 Export Cut File
+
+asp_exportCutFile(): saves a cut-only copy (CutContour paths via asp_itemIsCut +
+Register dots via asp_itemUsesSpot(_,"Register")) — no art/white. Save As dialog
+(File.saveDlg) defaulting to <name>_CUT.ai; format by extension (.ai/.pdf/.eps).
+Strips in memory (move keepers to a "CUT" layer, delete the rest), saves to the
+chosen path, then reopens the pristine original — the source is never
+overwritten. Requires a saved doc. Button in Output card. (v0.26.1: white-plate
+indicator changed cyan -> #c7eafb via asp_whitePlateColor.)
+
 ## 2026-06-02 — v0.26.0 white underbase + white backing on reg marks
 
 - White underbase: asp_createWhiteUnderbase() duplicates the selection onto a
