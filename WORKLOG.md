@@ -27,6 +27,16 @@ Reverse chronological. Append at milestones. Do not prune.
   (install Win/Mac, every feature + how to use, material table, build/packaging,
   troubleshooting, folder layout).
 
+## 2026-06-02 — v0.25.3 exclude generated artboards/layers from sheet ops
+
+The alignment-overlay artboard ("Alignment Check") and old preview artboard are
+no longer counted as production sheets: asp_scanArtboards skips artboards whose
+name starts with ASP_OVERLAY_ARTBOARD_NAME / ASP_PREVIEW_ARTBOARD_NAME (so scan,
+preflight, colors, usage, nesting all ignore them), and asp_exportPerSheet skips
+them too. asp_scanLayers also skips the "Alignment Overlay" and "Register" layers
+in layer-source mode. Answer to "should we scan the stacked overlay?": no — it's
+a QA artifact; the fix is to keep everything else from treating it as a sheet.
+
 ## 2026-06-02 — v0.24.0 close open cut paths (fix)
 
 Added a "Close cut paths" fix on the existing open-cut-path preflight finding.

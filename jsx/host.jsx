@@ -836,8 +836,12 @@ function asp_exportPerSheet() {
         var files = [];
         var i;
         for (i = 0; i < n; i += 1) {
+            var rawName = String(doc.artboards[i].name);
+            // Don't export Vectra's own generated artboards as sheets.
+            if (rawName.indexOf(ASP_OVERLAY_ARTBOARD_NAME) === 0 ||
+                rawName.indexOf(ASP_PREVIEW_ARTBOARD_NAME) === 0) { continue; }
             opts.artboardRange = String(i + 1);
-            var abName = asp_sanitizeFilename(String(doc.artboards[i].name));
+            var abName = asp_sanitizeFilename(rawName);
             if (!abName) { abName = "Sheet-" + (i + 1); }
             var f = new File(outFolder.fsName + "/" + asp_pad2(i + 1) + "_" + abName + ".pdf");
             doc.saveAs(f, opts);
@@ -847,7 +851,7 @@ function asp_exportPerSheet() {
         // Restore the .ai association so the working doc is untouched.
         doc.saveAs(origFile, new IllustratorSaveOptions());
 
-        return asp_reply({ ok: true, folder: outFolder.fsName, count: n, files: files });
+        return asp_reply({ ok: true, folder: outFolder.fsName, count: files.length, files: files });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -3574,6 +3578,10 @@ function asp_scanArtboards(doc) {
         var artboard = doc.artboards[i];
         var rect = artboard.artboardRect;
         var name = artboard.name || ("Artboard " + String(i + 1));
+        // Skip Vectra's own generated artboards (alignment overlay, old preview)
+        // so they're never counted as production sheets.
+        if (String(name).indexOf(ASP_OVERLAY_ARTBOARD_NAME) === 0 ||
+            String(name).indexOf(ASP_PREVIEW_ARTBOARD_NAME) === 0) { continue; }
         var hints = asp_parseNameHints(name);
 
         out.push(asp_makeLayer({
@@ -3615,7 +3623,8 @@ function asp_scanLayers(doc) {
         // Skip the generated preview layer (so re-scan doesn't treat it as a
         // sheet) and skip top-level guide layers that are themselves a
         // cutline/outline (they define shape, they are not their own sheet).
-        if (name === ASP_PREVIEW_LAYER_NAME || asp_isNamedSilhouette(name)) {
+        if (name === ASP_PREVIEW_LAYER_NAME || name === ASP_OVERLAY_LAYER_NAME ||
+            name === "Register" || asp_isNamedSilhouette(name)) {
             continue;
         }
 
