@@ -94,13 +94,13 @@ INFO. Many findings have a **Fix** and/or **Select** button:
 - **Release all clipping masks** – releases every clipping mask in the document
   (unlocks/shows layers first). Undo with Cmd/Ctrl+Z.
 - **Create white underbase** – duplicates the current selection onto a **White**
-  layer (sent to back), fills it **100% cyan** (the white-plate indicator), and
+  layer (sent to back), fills it **#c7eafb** (the white-plate indicator), and
   insets it **0.1 mm** (Offset Path, expanded) so the white doesn't bleed past
   the ink. Select the artwork first.
 - **Add registration marks** – adds 0.25″ **Register** (100% black) dots to the
   **active artboard**: one inset 0.5″ into each corner, plus a 2nd mark 2″ right
   of the top-left for orientation. Each dot gets a concentric **0.625″ white
-  backing circle** (100% cyan, on the **White** layer, behind the dot) so cameras
+  backing circle** (#c7eafb, on the **White** layer, behind the dot) so cameras
   can read the dot on clear acrylic. Dots live on a **Register** layer;
   re-running replaces just that artboard's marks.
 

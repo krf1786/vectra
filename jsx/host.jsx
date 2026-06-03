@@ -412,6 +412,21 @@ function asp_makeCmyk(c, m, y, k) {
     return col;
 }
 
+// The white-plate indicator color (#c7eafb light blue), in the document's color
+// space — exact RGB in an RGB doc, converted in a CMYK doc.
+function asp_whitePlateColor(doc) {
+    var R = 199, G = 234, B = 251; // #c7eafb
+    var cmyk = true;
+    try { cmyk = (doc.documentColorSpace === DocumentColorSpace.CMYK); } catch (e) {}
+    if (cmyk) {
+        var t = asp_rgbToCmyk(R, G, B);
+        return asp_makeCmyk(t[0], t[1], t[2], t[3]);
+    }
+    var rc = new RGBColor();
+    rc.red = R; rc.green = G; rc.blue = B;
+    return rc;
+}
+
 // Get a top-level layer by name, creating it if missing.
 function asp_getOrCreateLayer(doc, name) {
     var i;
@@ -447,7 +462,7 @@ function asp_setFillDeep(item, fill) {
 }
 
 // Build a white underbase from the current selection: duplicate it onto a
-// "White" layer (sent to back), fill 100% cyan (the white-plate indicator), and
+// "White" layer (sent to back), fill #c7eafb (the white-plate indicator), and
 // inset the outline by 0.1 mm (Offset Path -0.283 pt, then expand) so the white
 // never bleeds past the ink. Reversible with Undo.
 function asp_createWhiteUnderbase() {
@@ -465,7 +480,7 @@ function asp_createWhiteUnderbase() {
         var layer = asp_getOrCreateLayer(doc, "White");
         try { layer.visible = true; layer.locked = false; } catch (eL) {}
 
-        var cyan = asp_makeCmyk(100, 0, 0, 0);
+        var cyan = asp_whitePlateColor(doc);
         var group = layer.groupItems.add();
         group.name = "White underbase";
 
@@ -1051,7 +1066,7 @@ function asp_addRegistrationMarks() {
         var d = 0.25 * 72;        // black dot diameter
         var dW = 0.625 * 72;      // white backing diameter
         var two = 2 * 72;
-        var white = asp_makeCmyk(100, 0, 0, 0); // white-plate indicator
+        var white = asp_whitePlateColor(doc); // white-plate indicator (#c7eafb)
         var centers = [
             [L + inset, T - inset],         // top-left
             [L + inset + two, T - inset],   // 2nd, 2" right of top-left
