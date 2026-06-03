@@ -8,7 +8,7 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Vectra</h1>
-      <span class="version">v0.25.0</span>
+      <span class="version">v0.25.1</span>
     </header>
 
     <div class="toolbar">
@@ -52,6 +52,17 @@
           <button id="regMarksBtn">Add registration marks</button>
           <p class="view-hint">Adds 0.25" Register-spot (100% black) circles to the active artboard — one per corner, plus a 2nd 2" right of the top-left for orientation. On a "Register" layer; re-running replaces this artboard's marks.</p>
         </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Alignment check</span>
+          </div>
+          <label class="check-field">
+            <input id="alignCutOnly" type="checkbox" />
+            <span>Cut paths only (CutContour)</span>
+          </label>
+          <button id="alignBtn">Stack artboards into overlay</button>
+          <p class="view-hint">Flattens every artboard's vector paths onto one artboard at a common origin, color-coded per layer (artboard 1 = bottom), to confirm holes line up.</p>
+        </div>
       </div>
     </details>
 
@@ -93,20 +104,6 @@
           <button id="nestBtn">Calculate nesting</button>
           <div id="nestingBody" class="report-body empty">Set quantity and calculate how many 36×48 sheets the job needs.</div>
         </div>
-      </div>
-    </details>
-
-    <details class="card">
-      <summary class="card-head">
-        <span class="card-title">Alignment check</span>
-      </summary>
-      <div class="card-body">
-        <label class="check-field">
-          <input id="alignCutOnly" type="checkbox" />
-          <span>Cut paths only (CutContour)</span>
-        </label>
-        <button id="alignBtn">Stack artboards into overlay</button>
-        <p class="view-hint">Flattens every artboard's vector paths onto one artboard at a common origin, color-coded per layer (artboard 1 = bottom), to confirm holes line up.</p>
       </div>
     </details>
 
