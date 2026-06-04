@@ -1160,11 +1160,24 @@ function asp_addRegistrationMarks() {
             } catch (eRW) {}
         }
 
+        // Ensure the "White" spot exists (C10 M0 Y0 K0) and use it for the backings
+        // so Illustrator treats them as a spot color, not a process color.
+        var whiteSpot = asp_findSpotByName(doc, "White");
+        if (!whiteSpot) {
+            whiteSpot = doc.spots.add();
+            whiteSpot.name = "White";
+            try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST) {}
+        }
+        try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST2) {}
+        whiteSpot.color = asp_makeCmyk(10, 0, 0, 0);
+        var whiteFill = new SpotColor();
+        whiteFill.spot = whiteSpot;
+        whiteFill.tint = 100;
+
         var inset = 0.5 * 72;
         var d = 0.25 * 72;        // black dot diameter
         var dW = 0.625 * 72;      // white backing diameter
         var two = 2 * 72;
-        var white = asp_whitePlateColor(doc); // white-plate indicator (#c7eafb)
         var centers = [
             [L + inset, T - inset],         // top-left
             [L + inset + two, T - inset],   // 2nd, 2" right of top-left
@@ -1177,11 +1190,11 @@ function asp_addRegistrationMarks() {
         for (j = 0; j < centers.length; j += 1) {
             var cx = centers[j][0];
             var cy = centers[j][1];
-            // White backing circle (on White layer, behind).
+            // White backing circle (on White layer, behind) — White spot color.
             var wc = whiteLayer.pathItems.ellipse(cy + dW / 2, cx - dW / 2, dW, dW);
             wc.stroked = false;
             wc.filled = true;
-            wc.fillColor = white;
+            wc.fillColor = whiteFill;
             wc.name = "Reg white " + (j + 1);
             // Black registration dot (on Register layer, in front).
             var c = layer.pathItems.ellipse(cy + d / 2, cx - d / 2, d, d); // top, left, w, h
