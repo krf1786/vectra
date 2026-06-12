@@ -220,7 +220,7 @@ input {
 .layer-row {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -280,8 +280,8 @@ input {
 .sheet-colors {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-2);
+  gap: 2px;
+  padding-top: var(--space-1);
   border-top: 1px solid var(--border);
 }
 
@@ -325,6 +325,30 @@ input {
   color: #f0964a;
   font-weight: 600;
 }
+
+.swatch-chip.clickable {
+  cursor: pointer;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  border-radius: var(--radius);
+}
+.swatch-chip.clickable:hover { background: var(--panel-2); }
+
+.chip-copy {
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-height: 0;
+  padding: 1px 6px;
+  font-size: 9px;
+  line-height: 1.6;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip-copy:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .pf-actions {
   display: inline-flex;
@@ -438,6 +462,12 @@ input {
   stroke-width: 0.15;
 }
 
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
 .check-field {
   display: flex;
   align-items: center;
@@ -481,6 +511,25 @@ input {
   font-size: 10px;
   line-height: 1.4;
 }
+
+.vectra-tip {
+  position: fixed;
+  bottom: 32px;
+  left: var(--space-3);
+  right: var(--space-3);
+  background: #1a1a1a;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  font-size: 10px;
+  color: var(--text);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+  z-index: 999;
+}
+.vectra-tip.visible { opacity: 1; }
 
 .hint-inline {
   color: var(--muted);

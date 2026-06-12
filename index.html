@@ -8,11 +8,12 @@
   <div class="panel">
     <header class="panel-header">
       <h1>Vectra</h1>
-      <span class="version">v0.27.0</span>
+      <span class="version">v0.32.1</span>
     </header>
 
     <div class="toolbar">
       <button id="scanBtn" class="primary">Scan</button>
+      <button id="preflightBtn">Preflight</button>
     </div>
 
     <details class="card" open>
@@ -41,31 +42,32 @@
       </summary>
       <div class="card-body">
         <div class="sub">
-          <button id="installSwatchesBtn">Install / fix material swatches</button>
-          <p class="view-hint">Adds material spots + CutContour / White / Clear to Swatches (or corrects existing). White/Clear are name-driven; set 100% ink in RasterLink.</p>
+          <div class="btn-row">
+            <button id="installSwatchesBtn" data-tooltip="Adds/corrects material spots + CutContour / White / Clear in Swatches. White/Clear are name-driven; set 100% ink in RasterLink.">Install swatches</button>
+            <button id="releaseMasksBtn" data-tooltip="Releases every clipping mask (unlocks layers first). Undo with Cmd+Z.">Release masks</button>
+          </div>
         </div>
         <div class="sub">
-          <button id="releaseMasksBtn">Release all clipping masks</button>
-          <p class="view-hint">Releases every clipping mask (unlocks layers first). Undo with Cmd+Z.</p>
+          <div class="btn-row">
+            <button id="checkDuplicatesBtn" data-tooltip="Finds and removes exact duplicate paths (same points, same color). Not run on scan — use on demand. Undo with Cmd+Z.">Check duplicates</button>
+            <button id="addLayerArtboardsBtn" data-tooltip="Adds 3 new artboards (L1, L2, L3) matching artboard 1's size, placed to the right of existing artboards.">Add L1/L2/L3</button>
+          </div>
         </div>
         <div class="sub">
-          <button id="whiteUnderbaseBtn">Create white underbase</button>
-          <p class="view-hint">Duplicates the selected art onto a "White" layer, fills it #c7eafb (white plate), and insets it 0.1 mm so the white won't bleed past the ink. Select the artwork first.</p>
+          <div class="btn-row">
+            <button id="whiteUnderbaseBtn" data-tooltip="Duplicates selection onto a 'White' layer (bottom), fills #c7eafb, insets 0.6 mm. Select art first.">White underbase</button>
+            <button id="clearLayerBtn" data-tooltip="Duplicates selection onto a 'Clear' layer (top) with the Clear spot color, insets 0.6 mm. Select art first.">Clear layer</button>
+          </div>
         </div>
         <div class="sub">
-          <button id="regMarksBtn">Add registration marks</button>
-          <p class="view-hint">Adds 0.25" Register (100% black) dots to the active artboard — one per corner, plus a 2nd 2" right of the top-left for orientation. Each dot gets a 0.625" white (#c7eafb) backing circle on the White layer so cameras can read it on clear acrylic. Re-running replaces this artboard's marks.</p>
-        </div>
-        <div class="sub">
-          <div class="sub-row">
-            <span class="sub-title">Alignment check</span>
+          <div class="btn-row">
+            <button id="regMarksBtn" data-tooltip="Adds 0.25&quot; Register dots + 0.5&quot; white backing to active artboard corners. Re-running replaces this artboard's marks.">Reg marks</button>
+            <button id="alignBtn" data-tooltip="Flattens every artboard's vector paths onto one artboard, color-coded per layer (artboard 1 = bottom), to confirm holes line up.">Alignment overlay</button>
           </div>
           <label class="check-field">
             <input id="alignCutOnly" type="checkbox" />
             <span>Cut paths only (CutContour)</span>
           </label>
-          <button id="alignBtn">Stack artboards into overlay</button>
-          <p class="view-hint">Flattens every artboard's vector paths onto one artboard at a common origin, color-coded per layer (artboard 1 = bottom), to confirm holes line up.</p>
         </div>
       </div>
     </details>
@@ -76,12 +78,10 @@
       </summary>
       <div class="card-body">
         <div class="sub">
-          <button id="exportSheetsBtn">Export per-sheet PDFs</button>
-          <p class="view-hint">Each artboard &rarr; its own print-ready PDF in a "&lt;file&gt; - sheets" folder next to your document. Save the document first; your file is left untouched.</p>
-        </div>
-        <div class="sub">
-          <button id="exportCutBtn">Export Cut File</button>
-          <p class="view-hint">Saves a copy with only the CutContour paths + Register dots (no art/white) — you pick where via Save As, named "&lt;file&gt;_CUT". Your original is untouched.</p>
+          <div class="btn-row">
+            <button id="exportSheetsBtn" data-tooltip="Each artboard → print-ready PDF in a '&lt;file&gt; - sheets' folder next to your document. Save doc first; original untouched.">Export sheets</button>
+            <button id="exportCutBtn" data-tooltip="Saves a copy with only CutContour paths + Register dots — you pick the path via Save As. Original untouched.">Export cut file</button>
+          </div>
         </div>
         <div class="sub">
           <div class="sub-row">
@@ -93,6 +93,19 @@
             <button id="copyReportBtn" disabled>Copy CSV</button>
           </div>
           <div id="reportBody" class="report-body empty">Per-sheet material / area / cut-length summary.</div>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Layer separation</span>
+          </div>
+          <button id="separateLayersBtn" data-tooltip="Reads the active artboard's tagged art and builds review artboards (White → Clear base → Color → Clear top) to the right, using named White/Clear spots for RasterLink. Re-running replaces them.">Separate into print layers</button>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Layer files</span>
+          </div>
+          <input id="layerFileBaseName" type="text" placeholder="Base file name (e.g. MySign)" />
+          <button id="createLayerFilesBtn" data-tooltip="Exports 3 PDFs to the same folder: &lt;name&gt;~_L1.pdf, ~_L2.pdf, ~_L3.pdf. Save doc first; .ai file untouched.">Create ~_L1 / ~_L2 / ~_L3 files</button>
         </div>
         <div class="sub">
           <div class="sub-row">
@@ -114,6 +127,8 @@
         </div>
       </div>
     </details>
+
+    <div id="vectraTip" class="vectra-tip"></div>
 
     <div class="status">
       <div id="statusMsg">Ready.</div>

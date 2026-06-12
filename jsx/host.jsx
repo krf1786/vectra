@@ -381,6 +381,7 @@ function asp_sheetColorData(sourceMode) {
                 heightMm: Math.round(hin * 25.4),
                 cutLengthIn: Math.round(cutLenIn * 100) / 100,
                 cutLengthMm: Math.round(cutLenIn * 25.4),
+                boundsRect: rb,
                 colors: out
             });
         }
@@ -462,7 +463,7 @@ function asp_setFillDeep(item, fill) {
 
 // Build a white underbase from the current selection: duplicate it onto a
 // "White" layer (sent to back), fill #c7eafb (the white-plate indicator), and
-// inset the outline by 0.1 mm (Offset Path -0.283 pt, then expand) so the white
+// inset the outline by 0.6 mm (Offset Path, then expand) so the white
 // never bleeds past the ink. Reversible with Undo.
 function asp_createWhiteUnderbase() {
     try {
@@ -497,8 +498,8 @@ function asp_createWhiteUnderbase() {
 
         asp_setFillDeep(group, cyan);
 
-        // Inside offset of 0.1 mm (negative = inset). 1 mm = 2.834645669 pt.
-        var ofst = -0.1 * 2.834645669;
+        // Inside offset of 0.6 mm (negative = inset). 1 mm = 2.834645669 pt.
+        var ofst = -0.6 * 2.834645669;
         var offsetApplied = true;
         try {
             group.applyEffect('<LiveEffect name="Adobe Offset Path"><Dict data="R mlim 4 R ofst ' + ofst + ' I jntp 1 "/></LiveEffect>');
@@ -515,6 +516,693 @@ function asp_createWhiteUnderbase() {
         try { layer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eZ) {}
 
         return asp_reply({ ok: true, count: count, offsetApplied: offsetApplied });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Duplicate the selection onto a "Clear" spot-color layer at the top of the
+// stack. Same offset-inset logic as asp_createWhiteUnderbase, but uses the
+// "Clear" spot color and brings the layer to front instead of sending to back.
+function asp_createClearLayer() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        var sel = doc.selection;
+        if (!sel || sel.length === 0) {
+            return asp_reply({ ok: false, error: "Select the artwork first, then create the clear layer." });
+        }
+
+        // Ensure the Clear spot exists with the canonical CMYK build.
+        var clearSpot = asp_findSpotByName(doc, "Clear");
+        if (!clearSpot) {
+            clearSpot = doc.spots.add();
+            clearSpot.name = "Clear";
+        }
+        try { clearSpot.colorType = ColorModel.SPOT; } catch (eST) {}
+        clearSpot.color = asp_makeCmyk(0, 0, 0, 20);
+
+        var clearFill = new SpotColor();
+        clearFill.spot = clearSpot;
+        clearFill.tint = 100;
+
+        var layer = asp_getOrCreateLayer(doc, "Clear");
+        try { layer.visible = true; layer.locked = false; } catch (eL) {}
+
+        var group = layer.groupItems.add();
+        group.name = "Clear layer";
+
+        var count = 0;
+        var i;
+        for (i = 0; i < sel.length; i += 1) {
+            var dup = null;
+            try { dup = sel[i].duplicate(group, ElementPlacement.PLACEATEND); } catch (eD) { dup = null; }
+            if (dup) { count += 1; }
+        }
+        if (count === 0) {
+            try { group.remove(); } catch (eG) {}
+            return asp_reply({ ok: false, error: "Could not duplicate the selection." });
+        }
+
+        asp_setFillDeep(group, clearFill);
+
+        var ofst = -0.6 * 2.834645669;
+        var offsetApplied = true;
+        try {
+            group.applyEffect('<LiveEffect name="Adobe Offset Path"><Dict data="R mlim 4 R ofst ' + ofst + ' I jntp 1 "/></LiveEffect>');
+        } catch (eE) { offsetApplied = false; }
+        try {
+            doc.selection = null;
+            group.selected = true;
+            app.executeMenuCommand("expandStyle");
+            doc.selection = null;
+        } catch (eX) {}
+
+        // Clear layer goes on TOP of the artwork stack.
+        try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+
+        return asp_reply({ ok: true, count: count, offsetApplied: offsetApplied });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Add three new artboards (L1, L2, L3) matching the size of artboard 1,
+// placed to the right of the last existing artboard.
+function asp_addLayerArtboards() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        if (doc.artboards.length < 1) {
+            return asp_reply({ ok: false, error: "No artboards in the document." });
+        }
+
+        var first = doc.artboards[0].artboardRect; // [L, T, R, B]
+        var w = Math.abs(first[2] - first[0]);
+        var h = Math.abs(first[1] - first[3]);
+        var gap = Math.max(36, w * 0.05);
+
+        var maxRight = first[2];
+        var i;
+        for (i = 0; i < doc.artboards.length; i += 1) {
+            if (doc.artboards[i].artboardRect[2] > maxRight) {
+                maxRight = doc.artboards[i].artboardRect[2];
+            }
+        }
+
+        var names = ["L1", "L2", "L3"];
+        for (i = 0; i < 3; i += 1) {
+            var left = maxRight + gap;
+            var right = left + w;
+            var top = first[1];
+            var bottom = top - h;
+            var ab = doc.artboards.add([left, top, right, bottom]);
+            ab.name = names[i];
+            maxRight = right;
+        }
+
+        return asp_reply({ ok: true, added: 3 });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Export the open (saved) document to three PDFs: <baseName>~_L1.pdf,
+// <baseName>~_L2.pdf, <baseName>~_L3.pdf in the same folder as the original.
+// The .ai file association is restored afterward so the working doc is untouched.
+function asp_createLayerFiles(baseName) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        if (!doc.saved) {
+            return asp_reply({ ok: false, error: "Save your document (Ctrl/Cmd+S) before creating layer files." });
+        }
+        var origFile = doc.fullName;
+        if (!origFile || !origFile.exists) {
+            return asp_reply({ ok: false, error: "Save the document to disk first." });
+        }
+
+        var safeBase = asp_sanitizeFilename(baseName || "");
+        if (!safeBase) {
+            safeBase = String(doc.name).replace(/\.[^.]+$/, "");
+        }
+
+        var folder = origFile.parent.fsName;
+        var suffixes = ["~_L1", "~_L2", "~_L3"];
+        var opts = new PDFSaveOptions();
+        try { opts.viewAfterSaving = false; } catch (eV) {}
+
+        var created = [];
+        var i;
+        for (i = 0; i < suffixes.length; i += 1) {
+            var dest = new File(folder + "/" + safeBase + suffixes[i] + ".pdf");
+            doc.saveAs(dest, opts);
+            created.push(dest.name);
+        }
+
+        // Restore the .ai association so the working doc is untouched.
+        doc.saveAs(origFile, new IllustratorSaveOptions());
+
+        if (created.length === 0) {
+            return asp_reply({ ok: false, error: "Failed to create any layer files." });
+        }
+
+        return asp_reply({ ok: true, created: created, folder: folder });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Layer separation
+//
+// Reads the tagged artwork on the source artboard and builds review artboards
+// (one per print layer) to the right of the existing art, so the operator can
+// review the separation and make the final RasterLink files manually.
+//
+// Area tagging is by FILL spot-color name (the existing material swatches):
+//   Mirror gold *     -> metallic gold on mirror   (Clear base, gold tint color)
+//   Mirror Silver *   -> metallic silver on mirror (Clear base, no color)
+//   Acrylic Gold      -> gold on NON-mirror         (White base, acrylic tint)
+//   White Gloss       -> glossy white               (White base, Clear top, no color)
+//   Black Gloss/Matt  -> CMYK black                 (White base, color as-is)
+//   <anything else>   -> plain CMYK                 (White base, color as-is)
+// "gloss" anywhere in the name => that area gets a Clear top coat.
+//
+// Print stack (and left-to-right artboard order): White -> Clear base -> Color -> Clear top.
+// Color recipes: gold tint = C0 M20 Y60 K0; acrylic gold = C0 M20 Y80 K30.
+
+var ASP_SEP_PREFIX = "Sep: ";
+// Mirror gold prints as a SPOT named "Gold" (matches the production print files),
+// not a process build. Acrylic gold (non-mirror) is a process tint for now.
+var ASP_SEP_GOLD = { name: "Gold", c: 0, m: 13, y: 60, k: 0 };
+var ASP_SEP_ACRYLIC = { c: 0, m: 20, y: 80, k: 30 }; // acrylic (non-mirror) gold
+
+// Fill spot-color name of a leaf item ("" if it has no spot fill).
+function asp_leafSpotName(item) {
+    try {
+        var tn = item.typename;
+        if (tn === "CompoundPathItem") {
+            if (item.pathItems.length > 0) { return asp_leafSpotName(item.pathItems[0]); }
+            return "";
+        }
+        var f = null;
+        if (tn === "TextFrame") {
+            try { f = item.textRange.characterAttributes.fillColor; } catch (eT) {}
+        } else {
+            if (item.filled) { f = item.fillColor; }
+        }
+        if (f && f.typename === "SpotColor") { return String(f.spot.name); }
+        // Fall back to the STROKE spot — decorative flourishes are often stroked,
+        // not filled (e.g. Black Gloss line ornaments).
+        var s = null;
+        if (tn === "TextFrame") {
+            try { s = item.textRange.characterAttributes.strokeColor; } catch (eTS) {}
+        } else {
+            try { if (item.stroked) { s = item.strokeColor; } } catch (eS) {}
+        }
+        if (s && s.typename === "SpotColor") { return String(s.spot.name); }
+    } catch (e) {}
+    return "";
+}
+
+// Recolor an item to a spot, PRESERVING whether each leaf is filled or stroked
+// (so stroked flourishes keep their stroke, just in the new color). Unlike
+// asp_setFillDeep, this does not force a fill or drop strokes.
+function asp_paintSpotDeep(item, col) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    if (tn === "GroupItem") {
+        var j;
+        try { for (j = 0; j < item.pageItems.length; j += 1) { asp_paintSpotDeep(item.pageItems[j], col); } } catch (eG) {}
+        return;
+    }
+    if (tn === "CompoundPathItem") {
+        var k;
+        try { for (k = 0; k < item.pathItems.length; k += 1) { asp_paintSpotDeep(item.pathItems[k], col); } } catch (eC) {}
+        return;
+    }
+    if (tn === "TextFrame") {
+        try { if (item.textRange.characterAttributes.fillColor) { item.textRange.characterAttributes.fillColor = col; } } catch (eTf) {}
+        try { var sc = item.textRange.characterAttributes.strokeColor; if (sc && sc.typename !== "NoColor") { item.textRange.characterAttributes.strokeColor = col; } } catch (eTs) {}
+        return;
+    }
+    // PathItem
+    var didFill = false;
+    try { if (item.filled) { item.fillColor = col; didFill = true; } } catch (e1) {}
+    try { if (item.stroked) { item.strokeColor = col; didFill = true; } } catch (e2) {}
+    if (!didFill) { try { item.filled = true; item.fillColor = col; } catch (e3) {} }
+}
+
+// Canonical swatch name for classification: lowercase, trimmed, "+" treated as
+// a space, and known designer aliases folded in — production files arrive with
+// names like "SC White" or "White +Gloss" that mean White / White Gloss.
+function asp_sepCanonName(raw) {
+    var n = asp_normName(String(raw == null ? "" : raw).replace(/\+/g, " "));
+    if (n === "sc white") { n = "white"; }
+    return n;
+}
+
+// True if a color paints nothing (paper white / no color).
+function asp_colorIsPaperWhite(c) {
+    try {
+        if (!c) { return false; }
+        if (c.typename === "NoColor") { return true; }
+        if (c.typename === "CMYKColor") { return c.cyan < 1 && c.magenta < 1 && c.yellow < 1 && c.black < 1; }
+        if (c.typename === "RGBColor") { return c.red > 254 && c.green > 254 && c.blue > 254; }
+        if (c.typename === "GrayColor") { return c.gray < 1; }
+    } catch (e) {}
+    return false;
+}
+
+// True if a leaf paints only paper white (e.g. a white background rectangle).
+// Standard prepress semantics: process white = NO ink, a knockout — white INK
+// must be requested with the White spot. Without this, a designer's white
+// background rect would flood the whole White plate with ink.
+function asp_leafIsPaper(item) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return false; }
+    if (tn === "CompoundPathItem") {
+        try { return item.pathItems.length > 0 ? asp_leafIsPaper(item.pathItems[0]) : true; } catch (eC) { return false; }
+    }
+    if (tn === "TextFrame") {
+        try { return asp_colorIsPaperWhite(item.textRange.characterAttributes.fillColor); } catch (eT) { return false; }
+    }
+    var fillPaper = true;
+    var strokePaper = true;
+    try { if (item.filled) { fillPaper = asp_colorIsPaperWhite(item.fillColor); } } catch (e1) {}
+    try { if (item.stroked) { strokePaper = asp_colorIsPaperWhite(item.strokeColor); } } catch (e2) {}
+    return fillPaper && strokePaper;
+}
+
+// True if a leaf paints nothing at all (no fill, no stroke — e.g. a clipping
+// mask path). These must be left untouched on every plate: force-filling one
+// would slap an opaque shape over everything beneath it.
+function asp_leafIsInvisible(item) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return false; }
+    if (tn === "TextFrame") { return false; }
+    if (tn === "CompoundPathItem") {
+        try { return item.pathItems.length > 0 ? asp_leafIsInvisible(item.pathItems[0]) : true; } catch (eC) { return false; }
+    }
+    var f = false;
+    var s = false;
+    try { f = !!item.filled; } catch (e1) {}
+    try { s = !!item.stroked; } catch (e2) {}
+    return !f && !s;
+}
+
+// Classify a leaf into an area category + gloss flag from its fill/stroke spot name.
+function asp_classifyArea(item) {
+    var n = asp_sepCanonName(asp_leafSpotName(item));
+    var gloss = (n.indexOf("gloss") !== -1);
+    var cat;
+    if (n.indexOf("mirror") !== -1 && n.indexOf("gold") !== -1) { cat = "mgold"; }
+    else if (n.indexOf("mirror") !== -1 && n.indexOf("silver") !== -1) { cat = "msilver"; }
+    else if (n === "acrylic gold") { cat = "acrylic"; }
+    else if (n === "white gloss") { cat = "whitegloss"; }
+    else if (n === "white") { cat = "white"; }
+    else if (n === "clear") { cat = "clear"; }
+    else if (n === "" && asp_leafIsPaper(item)) { cat = "paper"; } // prints nothing, knocks out
+    else { cat = "cmyk"; } // plain process, black, or unrecognized spot
+    return { cat: cat, gloss: gloss };
+}
+
+// Recursively collect paintable leaves (paths / compound paths / text / images),
+// descending into groups only. CompoundPathItem is treated as one unit. Raster
+// and placed images are collected so the plates can account for them (they're
+// treated as plain CMYK art).
+function asp_collectLeaves(item, out) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    if (tn === "GroupItem") {
+        var k;
+        try { for (k = 0; k < item.pageItems.length; k += 1) { asp_collectLeaves(item.pageItems[k], out); } } catch (eG) {}
+    } else if (tn === "PathItem" || tn === "CompoundPathItem" || tn === "TextFrame" ||
+               tn === "RasterItem" || tn === "PlacedItem" || tn === "MeshItem") {
+        out.push(item);
+    }
+}
+
+// Build one separation artboard (placed to the right of all existing artboards,
+// same size as the source rect) and paste each color-group's source items onto
+// it, recoloring as specified. groups = [{ items:[...], recolor: Color|null }].
+// Returns the number of items placed.
+function asp_buildSepArtboard(doc, rect, abName, layerName, groups) {
+    var total = 0;
+    var gi;
+    for (gi = 0; gi < groups.length; gi += 1) { total += groups[gi].items.length; }
+    if (total === 0) { return 0; }
+
+    var w = Math.abs(rect[2] - rect[0]);
+    var h = Math.abs(rect[1] - rect[3]);
+    var maxRight = rect[2];
+    var i;
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        if (doc.artboards[i].artboardRect[2] > maxRight) { maxRight = doc.artboards[i].artboardRect[2]; }
+    }
+    var gap = Math.max(36, w * 0.05);
+    var tL = maxRight + gap;
+    var tT = rect[1];
+    var tR = tL + w;
+    var tB = tT - h;
+    var ab = doc.artboards.add([tL, tT, tR, tB]);
+    ab.name = abName;
+    doc.artboards.setActiveArtboardIndex(doc.artboards.length - 1);
+
+    var layer = doc.layers.add(); // inserts at top; that's fine for a review layer
+    layer.name = layerName;
+
+    var dx = tL - rect[0];
+    var dy = tT - rect[1];
+
+    var placed = 0;
+    for (gi = 0; gi < groups.length; gi += 1) {
+        var grp = groups[gi];
+        if (!grp.items.length) { continue; }
+
+        try { doc.selection = null; } catch (eS0) {}
+        var selCount = 0;
+        for (i = 0; i < grp.items.length; i += 1) {
+            try { grp.items[i].selected = true; selCount += 1; } catch (eSel) {}
+        }
+        if (selCount === 0) { continue; }
+
+        app.executeMenuCommand("copy");
+        try { doc.selection = null; } catch (eS1) {}
+        try { doc.activeLayer = layer; } catch (eAL) {}
+        app.executeMenuCommand("pasteInPlace");
+
+        // Translate the pasted selection onto the new artboard, recolor, ungroup.
+        try {
+            app.executeMenuCommand("group");
+            var pg = doc.selection[0];
+            if (dx !== 0 || dy !== 0) { pg.translate(dx, dy); }
+            if (grp.recolor) { asp_paintSpotDeep(pg, grp.recolor); }
+            app.executeMenuCommand("ungroup");
+        } catch (eTr) {
+            var pasted = doc.selection;
+            for (i = 0; pasted && i < pasted.length; i += 1) {
+                try { if (dx !== 0 || dy !== 0) { pasted[i].translate(dx, dy); } } catch (eTi) {}
+                try { if (grp.recolor) { asp_paintSpotDeep(pasted[i], grp.recolor); } } catch (eRi) {}
+            }
+        }
+        try { doc.selection = null; } catch (eS2) {}
+        placed += grp.items.length;
+    }
+    return placed;
+}
+
+// Select every top-level item currently on a layer. Returns the count.
+function asp_selectLayerItems(doc, layer) {
+    try { doc.selection = null; } catch (e0) {}
+    var n = 0;
+    var k;
+    for (k = 0; k < layer.pageItems.length; k += 1) {
+        try { layer.pageItems[k].selected = true; n += 1; } catch (eS) {}
+    }
+    return n;
+}
+
+// Copy a set of source items, paste them onto `layer`, translate onto the new
+// artboard, and (optionally) recolor. Returns how many were placed.
+function asp_pasteItemsOnLayer(doc, items, layer, dx, dy, recolor) {
+    try { doc.selection = null; } catch (e0) {}
+    var n = 0;
+    var i;
+    for (i = 0; i < items.length; i += 1) {
+        try { items[i].selected = true; n += 1; } catch (eS) {}
+    }
+    if (n === 0) { return 0; }
+    app.executeMenuCommand("copy");
+    try { doc.selection = null; } catch (e1) {}
+    try { doc.activeLayer = layer; } catch (eAL) {}
+    app.executeMenuCommand("pasteInPlace");
+    try {
+        app.executeMenuCommand("group");
+        var g = doc.selection[0];
+        if (dx !== 0 || dy !== 0) { g.translate(dx, dy); }
+        if (recolor) { asp_paintSpotDeep(g, recolor); }
+        app.executeMenuCommand("ungroup");
+    } catch (eTr) {
+        var pasted = doc.selection;
+        for (i = 0; pasted && i < pasted.length; i += 1) {
+            try { if (dx !== 0 || dy !== 0) { pasted[i].translate(dx, dy); } } catch (eTi) {}
+            try { if (recolor) { asp_paintSpotDeep(pasted[i], recolor); } } catch (eRi) {}
+        }
+    }
+    return n;
+}
+
+// ── Z-order plate building ────────────────────────────────────────────────
+// Each plate is a FULL copy of the source art in its original stacking order.
+// Instead of cutting geometry with Pathfinder, every leaf is repainted by its
+// role on that plate:
+//   - leaves that print on the plate get the plate ink (White/Clear/Gold/…)
+//   - leaves that don't print get opaque paper white (C0 M0 Y0 K0) with
+//     overprint forced OFF, so they KNOCK OUT whatever lies beneath them when
+//     the RIP rasterizes the channel — exactly the way the original art knocks
+//     itself out visually. Stacking order does all the work: no unions, no
+//     Minus Front, no containment heuristics. Text, strokes, gradients and
+//     hundreds of letter shapes are handled for free.
+
+// Force a leaf's fill+stroke overprint OFF so it knocks out at the RIP.
+function asp_setKnockout(item) {
+    try { item.fillOverprint = false; } catch (e1) {}
+    try { item.strokeOverprint = false; } catch (e2) {}
+}
+
+// Decide the paint for one leaf on a plate. Returns { color, keep, ink }:
+//   keep=true            -> leave the leaf's original paint (Color-plate CMYK art)
+//   color=<paper white>  -> knockout leaf (prints nothing, punches out below)
+//   ink=true             -> leaf contributes ink on this plate (counted)
+function asp_platePaint(mode, cat, gloss, ctx) {
+    var isM = (cat === "mgold" || cat === "msilver" || cat === "clear");
+    if (cat === "paper") { return { color: ctx.paper, ink: false }; } // never inks, always knocks out
+    if (mode === "white") {
+        if (isM) { return { color: ctx.paper, ink: false }; }
+        return { color: ctx.whiteFill, ink: true };
+    }
+    if (mode === "clearbase") {
+        if (isM) { return { color: ctx.clearFill, ink: true }; }
+        return { color: ctx.paper, ink: false };
+    }
+    if (mode === "color") {
+        if (cat === "mgold") { return { color: ctx.goldFill, ink: true }; }
+        if (cat === "acrylic") { return { color: ctx.acrylicCol, ink: true }; }
+        if (cat === "msilver" || cat === "white" || cat === "whitegloss" || cat === "clear") {
+            return { color: ctx.paper, ink: false };
+        }
+        return { color: null, keep: true, ink: true }; // plain CMYK art stays as drawn
+    }
+    // cleartop: gloss-named areas get the clear coat; everything else knocks out.
+    if (gloss) { return { color: ctx.clearFill, ink: true }; }
+    return { color: ctx.paper, ink: false };
+}
+
+// Recursively repaint pasted plate content. Images can't take a spot fill, so on
+// non-Color plates each image is replaced IN PLACE (same z position) by a
+// rectangle over its bounds, painted per role. stats: { ink, images }.
+function asp_paintPlateDeep(doc, item, mode, ctx, stats) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return; }
+    if (tn === "GroupItem") {
+        var k;
+        try {
+            for (k = item.pageItems.length - 1; k >= 0; k -= 1) {
+                asp_paintPlateDeep(doc, item.pageItems[k], mode, ctx, stats);
+            }
+        } catch (eG) {}
+        return;
+    }
+    if (tn === "RasterItem" || tn === "PlacedItem" || tn === "MeshItem") {
+        if (mode === "color") { stats.ink += 1; return; } // keep the image itself
+        var p0 = asp_platePaint(mode, "cmyk", false, ctx);
+        try {
+            var b = item.geometricBounds; // [L, T, R, B] y-up
+            var r = doc.pathItems.rectangle(b[1], b[0], b[2] - b[0], b[1] - b[3]);
+            try { r.move(item, ElementPlacement.PLACEBEFORE); } catch (eMv) {}
+            r.stroked = false;
+            r.filled = true;
+            r.fillColor = p0.color;
+            asp_setKnockout(r);
+            item.remove();
+            stats.images += 1;
+            if (p0.ink) { stats.ink += 1; }
+        } catch (eIm) {}
+        return;
+    }
+    if (tn !== "PathItem" && tn !== "CompoundPathItem" && tn !== "TextFrame") { return; }
+    if (asp_leafIsInvisible(item)) { return; } // clip masks / unpainted paths: leave untouched
+    var info = asp_classifyArea(item);
+    var p = asp_platePaint(mode, info.cat, info.gloss, ctx);
+    if (p.keep) { stats.ink += 1; return; }
+    asp_paintSpotDeep(item, p.color);
+    if (tn === "CompoundPathItem") {
+        var j;
+        try { for (j = 0; j < item.pathItems.length; j += 1) { asp_setKnockout(item.pathItems[j]); } } catch (eC) {}
+    } else {
+        asp_setKnockout(item);
+    }
+    if (p.ink) { stats.ink += 1; }
+}
+
+// Build one plate: new artboard to the right of everything, full art copy in
+// original z-order, repainted per plate role. Returns the ink-leaf count.
+function asp_buildZPlate(doc, rect, name, mode, items, ctx, stats) {
+    if (!items.length) { return 0; }
+    var w = Math.abs(rect[2] - rect[0]);
+    var h = Math.abs(rect[1] - rect[3]);
+    var maxRight = rect[2];
+    var i;
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        if (doc.artboards[i].artboardRect[2] > maxRight) { maxRight = doc.artboards[i].artboardRect[2]; }
+    }
+    var gap = Math.max(36, w * 0.05);
+    var tL = maxRight + gap;
+    var tT = rect[1];
+    var ab = doc.artboards.add([tL, tT, tL + w, tT - h]);
+    ab.name = name;
+    doc.artboards.setActiveArtboardIndex(doc.artboards.length - 1);
+    var layer = doc.layers.add();
+    layer.name = name;
+
+    var n = asp_pasteItemsOnLayer(doc, items, layer, tL - rect[0], tT - rect[1], null);
+    if (n === 0) { return 0; }
+
+    var st = { ink: 0, images: 0 };
+    for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
+        try { asp_paintPlateDeep(doc, layer.pageItems[i], mode, ctx, st); } catch (eP) {}
+    }
+    if (stats) { stats.images += st.images; }
+    try { doc.selection = null; } catch (eS) {}
+    return st.ink;
+}
+
+// Separate the source artboard's tagged artwork into review artboards
+// (White, Clear base, Color, Clear top) for RasterLink.
+function asp_separateLayers() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+        if (doc.artboards.length < 1) {
+            return asp_reply({ ok: false, error: "No artboards in the document." });
+        }
+
+        // Pick the source artboard (active, unless it's a generated Sep artboard).
+        var srcIdx = 0;
+        try {
+            var ai = doc.artboards.getActiveArtboardIndex();
+            if (ai >= 0 && String(doc.artboards[ai].name).indexOf(ASP_SEP_PREFIX) !== 0) { srcIdx = ai; }
+        } catch (eAi) {}
+        var rect = doc.artboards[srcIdx].artboardRect.slice(0); // [L,T,R,B], stable copy
+
+        // Remove any previous separation artboards + layers so re-runs are clean.
+        var i;
+        for (i = doc.layers.length - 1; i >= 0; i -= 1) {
+            try { if (String(doc.layers[i].name).indexOf(ASP_SEP_PREFIX) === 0) { doc.layers[i].locked = false; doc.layers[i].visible = true; doc.layers[i].remove(); } } catch (eRl) {}
+        }
+        for (i = doc.artboards.length - 1; i >= 0; i -= 1) {
+            try { if (doc.artboards.length > 1 && String(doc.artboards[i].name).indexOf(ASP_SEP_PREFIX) === 0) { doc.artboards.remove(i); } } catch (eRa) {}
+        }
+
+        // Ensure White + Clear spots exist with canonical builds.
+        var whiteSpot = asp_findSpotByName(doc, "White");
+        if (!whiteSpot) { whiteSpot = doc.spots.add(); whiteSpot.name = "White"; }
+        try { whiteSpot.colorType = ColorModel.SPOT; } catch (eW1) {}
+        whiteSpot.color = asp_makeCmyk(10, 0, 0, 0);
+        var whiteFill = new SpotColor(); whiteFill.spot = whiteSpot; whiteFill.tint = 100;
+
+        var clearSpot = asp_findSpotByName(doc, "Clear");
+        if (!clearSpot) { clearSpot = doc.spots.add(); clearSpot.name = "Clear"; }
+        try { clearSpot.colorType = ColorModel.SPOT; } catch (eC1) {}
+        clearSpot.color = asp_makeCmyk(0, 0, 0, 20);
+        var clearFill = new SpotColor(); clearFill.spot = clearSpot; clearFill.tint = 100;
+
+        // Collect source leaves whose center is on the source artboard (skip Sep
+        // layers — already removed — and cut paths).
+        var leaves = [];
+        for (i = 0; i < doc.layers.length; i += 1) {
+            var lyr = doc.layers[i];
+            try { if (String(lyr.name).indexOf(ASP_SEP_PREFIX) === 0) { continue; } } catch (eLn) {}
+            var j;
+            try {
+                for (j = 0; j < lyr.pageItems.length; j += 1) { asp_collectLeaves(lyr.pageItems[j], leaves); }
+            } catch (eLp) {}
+        }
+
+        // Keep only leaves on the source artboard (skip cut paths). The list stays
+        // in front-to-back z-order (layers[0]/pageItems[0] are frontmost), which
+        // the plates rely on: every plate is a full copy of this art and the
+        // stacking order does the knockouts.
+        var items = [];
+        var anyC = false;     // any White-backed area (CMYK/acrylic/white)
+        var anyM = false;     // any Clear-backed area (metallic/clear)
+        var anyColor = false; // any area that prints ink on the Color plate
+        var anyGloss = false; // any gloss-named area (gets the Clear top coat)
+        for (i = 0; i < leaves.length; i += 1) {
+            var it = leaves[i];
+            if (!asp_centerInRect(it, rect)) { continue; }
+            if (asp_itemIsCut(it)) { continue; } // cut paths handled separately
+            var info = asp_classifyArea(it);
+            items.push(it);
+            if (info.gloss) { anyGloss = true; }
+            if (info.cat === "mgold" || info.cat === "msilver" || info.cat === "clear") { anyM = true; }
+            else if (info.cat !== "paper") { anyC = true; }
+            if (info.cat === "cmyk" || info.cat === "mgold" || info.cat === "acrylic") { anyColor = true; }
+        }
+        var considered = items.length;
+        if (considered === 0) {
+            return asp_reply({ ok: false, error: "No artwork found on the source artboard to separate." });
+        }
+
+        // Mirror gold => "Gold" spot (0/13/60/0); acrylic gold => process tint.
+        var goldSpot = asp_findSpotByName(doc, ASP_SEP_GOLD.name);
+        if (!goldSpot) { goldSpot = doc.spots.add(); goldSpot.name = ASP_SEP_GOLD.name; }
+        try { goldSpot.colorType = ColorModel.SPOT; } catch (eG1) {}
+        goldSpot.color = asp_makeCmyk(ASP_SEP_GOLD.c, ASP_SEP_GOLD.m, ASP_SEP_GOLD.y, ASP_SEP_GOLD.k);
+        var goldCol = new SpotColor(); goldCol.spot = goldSpot; goldCol.tint = 100;
+
+        var ctx = {
+            whiteFill: whiteFill,
+            clearFill: clearFill,
+            goldFill: goldCol,
+            acrylicCol: asp_makeCmyk(ASP_SEP_ACRYLIC.c, ASP_SEP_ACRYLIC.m, ASP_SEP_ACRYLIC.y, ASP_SEP_ACRYLIC.k),
+            paper: asp_makeCmyk(0, 0, 0, 0)
+        };
+
+        var result = { white: 0, clearBase: 0, color: 0, clearTop: 0, knockoutApplied: true, images: 0 };
+        // Build plates left-to-right in print-stack order. Each is only built when
+        // some area actually prints on it.
+        if (anyC) {
+            result.white = asp_buildZPlate(doc, rect, ASP_SEP_PREFIX + "White", "white", items, ctx, result);
+        }
+        if (anyM) {
+            result.clearBase = asp_buildZPlate(doc, rect, ASP_SEP_PREFIX + "Clear base", "clearbase", items, ctx, result);
+        }
+        if (anyColor) {
+            result.color = asp_buildZPlate(doc, rect, ASP_SEP_PREFIX + "Color", "color", items, ctx, result);
+        }
+        if (anyGloss) {
+            result.clearTop = asp_buildZPlate(doc, rect, ASP_SEP_PREFIX + "Clear top", "cleartop", items, ctx, result);
+        }
+
+        try { doc.selection = null; } catch (eSf) {}
+        try { app.redraw(); } catch (eR) {}
+
+        return asp_reply({ ok: true, considered: considered, layers: result });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -564,6 +1252,9 @@ function asp_installMaterialSwatches() {
 }
 
 // Rename a spot swatch (used by preflight "Fix" for misnamed/miscased spots).
+// When renaming TO "CutContour", also corrects the spot's CMYK to 100% magenta
+// and applies a 0.25 pt CutContour stroke (removing any spot fill) to every
+// path / compound path that uses the renamed spot.
 function asp_renameSpot(fromName, toName) {
     try {
         if (app.documents.length < 1) {
@@ -577,7 +1268,64 @@ function asp_renameSpot(fromName, toName) {
             return asp_reply({ ok: false, error: "A spot named '" + toName + "' already exists; merge manually." });
         }
         sp.name = toName;
-        return asp_reply({ ok: true });
+
+        var styled = 0;
+        if (toName === "CutContour") {
+            // Ensure canonical 100% magenta CMYK build.
+            sp.color = asp_makeCmyk(ASP_CUT_SPOT.c, ASP_CUT_SPOT.m, ASP_CUT_SPOT.y, ASP_CUT_SPOT.k);
+            try { sp.colorType = ColorModel.SPOT; } catch (eCM) {}
+
+            // SpotColor object to apply to strokes.
+            var cutSC = new SpotColor();
+            cutSC.spot = sp;
+            cutSC.tint = 100;
+
+            var i;
+
+            // ── Standalone path items (skip sub-paths inside a CompoundPathItem) ──
+            for (i = 0; i < doc.pathItems.length; i += 1) {
+                var p = doc.pathItems[i];
+                var inCompound = false;
+                try { inCompound = (p.parent && p.parent.typename === "CompoundPathItem"); } catch (ePC) {}
+                if (inCompound) { continue; }
+
+                var pFill = false;
+                var pStroke = false;
+                try { pFill = p.filled && p.fillColor && p.fillColor.typename === "SpotColor" && String(p.fillColor.spot.name) === toName; } catch (eF1) {}
+                try { pStroke = p.stroked && p.strokeColor && p.strokeColor.typename === "SpotColor" && String(p.strokeColor.spot.name) === toName; } catch (eS1) {}
+
+                if (pFill || pStroke) {
+                    try { p.stroked = true; p.strokeColor = cutSC; p.strokeWidth = 0.25; } catch (eA1) {}
+                    if (pFill) { try { p.filled = false; } catch (eFL1) {} }
+                    styled += 1;
+                }
+            }
+
+            // ── Compound path items ──
+            for (i = 0; i < doc.compoundPathItems.length; i += 1) {
+                var cp = doc.compoundPathItems[i];
+                var cpFill = false;
+                var cpStroke = false;
+                // Check at the compound level first.
+                try { cpFill = cp.filled && cp.fillColor && cp.fillColor.typename === "SpotColor" && String(cp.fillColor.spot.name) === toName; } catch (eF2) {}
+                try { cpStroke = cp.stroked && cp.strokeColor && cp.strokeColor.typename === "SpotColor" && String(cp.strokeColor.spot.name) === toName; } catch (eS2) {}
+                // Fall back to inspecting sub-paths.
+                if (!cpFill && !cpStroke) {
+                    var k;
+                    for (k = 0; k < cp.pathItems.length; k += 1) {
+                        try { if (cp.pathItems[k].filled && cp.pathItems[k].fillColor && cp.pathItems[k].fillColor.typename === "SpotColor" && String(cp.pathItems[k].fillColor.spot.name) === toName) { cpFill = true; break; } } catch (eF3) {}
+                        try { if (cp.pathItems[k].stroked && cp.pathItems[k].strokeColor && cp.pathItems[k].strokeColor.typename === "SpotColor" && String(cp.pathItems[k].strokeColor.spot.name) === toName) { cpStroke = true; break; } } catch (eS3) {}
+                    }
+                }
+                if (cpFill || cpStroke) {
+                    try { cp.stroked = true; cp.strokeColor = cutSC; cp.strokeWidth = 0.25; } catch (eA2) {}
+                    if (cpFill) { try { cp.filled = false; } catch (eFL2) {} }
+                    styled += 1;
+                }
+            }
+        }
+
+        return asp_reply({ ok: true, styled: styled });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -650,6 +1398,103 @@ function asp_selectSpotUsers(name) {
         }
         try { app.redraw(); } catch (eRed) {}
         return asp_reply({ ok: true, count: hits.length });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+// Copy every object using the named spot color within the given source-sheet
+// rectangle onto a brand new artboard of the same size, placed to the right of
+// the existing artboards, preserving each object's relative position within the
+// sheet (paste-in-place). The rect [srcL, srcT, srcR, srcB] is the source
+// sheet's bounds (y-up), passed by the panel from scan data so this never has to
+// re-scan or rely on (mutable) sheet/layer indices — adding artboards/layers in
+// earlier copies can't shift it.
+function asp_copySpotToNewArtboard(name, srcL, srcT, srcR, srcB) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        var doc = app.activeDocument;
+
+        var rect = [Number(srcL), Number(srcT), Number(srcR), Number(srcB)];
+        if (isNaN(rect[0]) || isNaN(rect[1]) || isNaN(rect[2]) || isNaN(rect[3])) {
+            return asp_reply({ ok: false, error: "Invalid source sheet bounds." });
+        }
+
+        // Collect objects using this spot whose center falls on this sheet.
+        var allHits = [];
+        var i;
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            asp_collectSpotUsers(doc.pageItems[i], name, allHits);
+        }
+        var hits = [];
+        for (i = 0; i < allHits.length; i += 1) {
+            if (asp_centerInRect(allHits[i], rect)) { hits.push(allHits[i]); }
+        }
+        if (hits.length === 0) {
+            return asp_reply({ ok: false, error: "No objects use '" + name + "' on this sheet." });
+        }
+
+        // Select all hits then use native copy — far faster than scripted
+        // duplicate() per item, especially on complex documents.
+        try { doc.selection = null; } catch (eSel) {}
+        for (i = 0; i < hits.length; i += 1) {
+            try { hits[i].selected = true; } catch (eS) {}
+        }
+        var hitCount = hits.length;
+        app.executeMenuCommand("copy");
+        try { doc.selection = null; } catch (eSel2) {}
+
+        // New artboard: same size as the source sheet, to the right of them all.
+        var w = Math.abs(rect[2] - rect[0]);
+        var h = Math.abs(rect[1] - rect[3]);
+        var maxRight = rect[2];
+        for (i = 0; i < doc.artboards.length; i += 1) {
+            if (doc.artboards[i].artboardRect[2] > maxRight) { maxRight = doc.artboards[i].artboardRect[2]; }
+        }
+        var gap = Math.max(36, w * 0.05);
+        var tL = maxRight + gap;
+        var tT = rect[1];
+        var tR = tL + w;
+        var tB = tT - h;
+        var ab = doc.artboards.add([tL, tT, tR, tB]);
+        ab.name = name + " copy";
+        var abIndex = doc.artboards.length - 1;
+        doc.artboards.setActiveArtboardIndex(abIndex);
+
+        // New layer — doc.layers.add() inserts at top (frontmost); set active
+        // so pasteInPlace lands here.
+        var layer = doc.layers.add();
+        layer.name = name + " copy";
+        try { doc.activeLayer = layer; } catch (eAL) {}
+
+        // Paste in place (pastes at original doc coordinates, objects selected).
+        app.executeMenuCommand("pasteInPlace");
+
+        // Translate the pasted selection to the new artboard position.
+        // Group first so it's one translate call, then ungroup.
+        var dx = tL - rect[0];
+        var dy = tT - rect[1];
+        if (dx !== 0 || dy !== 0) {
+            try {
+                app.executeMenuCommand("group");
+                doc.selection[0].translate(dx, dy);
+                app.executeMenuCommand("ungroup");
+            } catch (eTr) {
+                // fallback: translate each pasted item individually
+                var pasted = doc.selection;
+                for (i = 0; pasted && i < pasted.length; i += 1) {
+                    try { pasted[i].translate(dx, dy); } catch (eTi) {}
+                }
+            }
+        }
+
+        try { doc.selection = null; } catch (eSel3) {}
+        try { app.redraw(); } catch (eR) {}
+
+        return asp_reply({ ok: true, count: hitCount, artboardName: ab.name, artboardIndex: abIndex + 1 });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -1176,7 +2021,7 @@ function asp_addRegistrationMarks() {
 
         var inset = 0.5 * 72;
         var d = 0.25 * 72;        // black dot diameter
-        var dW = 0.625 * 72;      // white backing diameter
+        var dW = 0.5 * 72;        // white backing diameter
         var two = 2 * 72;
         var centers = [
             [L + inset, T - inset],         // top-left
@@ -2921,12 +3766,9 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
     asp_checkArtboardSizes(doc, stack, out, summary);
     asp_checkOverprints(doc, out, summary);
 
-    var dupPaths = asp_countDuplicatePaths(doc);
-    if (dupPaths > 0) {
-        asp_pfPush(out, summary, 0, "warn",
-            dupPaths + " duplicate path(s) — the same line is stacked on itself (double-cut risk).",
-            { fix: { action: "removeDuplicates" }, fixLabel: "Remove duplicates" });
-    }
+    // Duplicate-path check is intentionally NOT run here — it fingerprints every
+    // anchor point on every path and is too slow for large documents. Use the
+    // "Check duplicates" button in Fix & prep to run it on demand.
 
     for (i = 0; i < layers.length; i += 1) {
         var rf = rowFounds[i] || {};
@@ -3265,6 +4107,44 @@ function asp_countMissingOverprint(doc, target, which) {
     return n;
 }
 
+// Single-pass version: counts missing overprints for all special spots + cut
+// paths in ONE loop over doc.pathItems instead of one pass per check.
+function asp_countMissingOverprintAll(doc) {
+    var specialNames = {};
+    var i;
+    for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) {
+        specialNames[ASP_SPECIAL_SPOTS[i].name] = 0;
+    }
+    var cutMiss = 0;
+    try {
+        for (i = 0; i < doc.pathItems.length; i += 1) {
+            var p = doc.pathItems[i];
+            // Special spot fill check
+            try {
+                if (p.filled) {
+                    var fc = p.fillColor;
+                    if (fc && fc.typename === "SpotColor") {
+                        var fn = String(fc.spot.name);
+                        if (specialNames.hasOwnProperty(fn) && !p.fillOverprint) {
+                            specialNames[fn] += 1;
+                        }
+                    }
+                }
+            } catch (e1) {}
+            // Cut stroke check
+            try {
+                if (p.stroked) {
+                    var sc = p.strokeColor;
+                    if (sc && sc.typename === "SpotColor" && asp_isCutSpotName(String(sc.spot.name)) && !p.strokeOverprint) {
+                        cutMiss += 1;
+                    }
+                }
+            } catch (e2) {}
+        }
+    } catch (e3) {}
+    return { special: specialNames, cut: cutMiss };
+}
+
 // Set overprint on every path targeting a spot (used by the "Set overprint" fix).
 function asp_fixOverprint(target, which) {
     try {
@@ -3290,11 +4170,13 @@ function asp_fixOverprint(target, which) {
 
 // Special inks (White/Clear fills) and cut paths (strokes) should overprint, or
 // they knock out the layers beneath. Flag any that don't, each with a fix.
+// Uses a single pass over doc.pathItems for all checks combined.
 function asp_checkOverprints(doc, out, summary) {
-    var i;
-    for (i = 0; i < ASP_SPECIAL_SPOTS.length; i += 1) {
-        var name = ASP_SPECIAL_SPOTS[i].name;
-        var miss = asp_countMissingOverprint(doc, name, "fill");
+    var counts = asp_countMissingOverprintAll(doc);
+    var name;
+    for (name in counts.special) {
+        if (!counts.special.hasOwnProperty(name)) { continue; }
+        var miss = counts.special[name];
         if (miss > 0) {
             asp_pfPush(out, summary, 0, "warn",
                 miss + " '" + name + "' object(s) don't overprint — " + name + " will knock out layers beneath.",
@@ -3305,10 +4187,9 @@ function asp_checkOverprints(doc, out, summary) {
                 });
         }
     }
-    var cutMiss = asp_countMissingOverprint(doc, "@cut", "stroke");
-    if (cutMiss > 0) {
+    if (counts.cut > 0) {
         asp_pfPush(out, summary, 0, "warn",
-            cutMiss + " cut path(s) don't overprint (cut stroke should overprint).",
+            counts.cut + " cut path(s) don't overprint (cut stroke should overprint).",
             {
                 fix: { action: "setOverprint", target: "@cut", which: "stroke" },
                 fixLabel: "Set overprint"
@@ -3835,7 +4716,7 @@ function asp_scanArtboards(doc) {
                 right: rect[2],
                 bottom: rect[3]
             },
-            itemCount: asp_countPageItemsOnArtboard(doc, i),
+            itemCount: 0,
             visible: true,
             locked: false,
             hints: hints

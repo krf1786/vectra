@@ -31,7 +31,9 @@
       "asp_selectSpotUsers", "asp_usageReport", "asp_renderAlignmentOverlay",
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
       "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks",
-      "asp_createWhiteUnderbase", "asp_exportCutFile"
+      "asp_createWhiteUnderbase", "asp_exportCutFile",
+      "asp_createClearLayer", "asp_addLayerArtboards", "asp_createLayerFiles",
+      "asp_copySpotToNewArtboard", "asp_separateLayers"
     ]
   });
   var cs = bridge.cs;
@@ -80,8 +82,7 @@
 
     currentStack = data.stack;
     renderStack(currentStack);
-    setStatus("Scanned " + currentStack.layerCount + " " + currentStack.source + ". Running preflight...");
-    runPreflight();
+    setStatus("Scanned " + currentStack.layerCount + " " + currentStack.source + ".", "success");
     runColorData();
   }
 
@@ -158,6 +159,29 @@
 
         chip.appendChild(sw);
         chip.appendChild(label);
+
+        // Spot colors are clickable: click selects every object using that spot;
+        // the "→ AB" button copies this sheet's spot objects to a new artboard.
+        if (col.type === "spot" && col.name) {
+          chip.classList.add("clickable");
+          chip.title = "Click to select objects using '" + col.name + "'";
+          (function (spotName) {
+            chip.addEventListener("click", function () { handleSelectSpot(spotName); });
+          })(col.name);
+
+          var copyBtn = document.createElement("button");
+          copyBtn.className = "chip-copy";
+          copyBtn.textContent = "→ AB";
+          copyBtn.title = "Copy this sheet's '" + col.name + "' objects to a new artboard";
+          (function (spotName, rect) {
+            copyBtn.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              handleCopySpotToArtboard(spotName, rect);
+            });
+          })(col.name, sheet.boundsRect);
+          chip.appendChild(copyBtn);
+        }
+
         box.appendChild(chip);
       }
     }
@@ -243,6 +267,8 @@
       if (fix.action === "closeCutPaths" && data.flagged > 0) {
         setStatus("Closed " + (data.closed || 0) + " cut path(s); " + data.flagged +
           " left open (gap too large — close by hand). Re-running preflight...", "error");
+      } else if (fix.action === "renameSpot" && fix.to === "CutContour" && data.styled > 0) {
+        setStatus("Renamed to CutContour; applied 0.25 pt magenta stroke to " + data.styled + " path(s). Re-running preflight...", "success");
       } else {
         setStatus("Fixed. Re-running preflight...", "success");
       }
@@ -262,6 +288,37 @@
         ("Selected " + data.count + " object(s) using '" + locate.name + "'.") :
         ("No objects use '" + locate.name + "' (it may be an unused swatch)."),
         data.count > 0 ? "success" : "");
+    });
+  }
+
+  function handleSelectSpot(name) {
+    setStatus("Selecting objects using '" + name + "'...");
+    hostCall("asp_selectSpotUsers(" + quoteScriptString(name) + ")", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Select failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus(data.count > 0 ?
+        ("Selected " + data.count + " object(s) using '" + name + "'.") :
+        ("No objects use '" + name + "' (it may be an unused swatch)."),
+        data.count > 0 ? "success" : "");
+    });
+  }
+
+  function handleCopySpotToArtboard(name, rect) {
+    if (!rect || rect.length < 4) {
+      setStatus("Copy failed: missing sheet bounds — re-scan first.", "error");
+      return;
+    }
+    setStatus("Copying '" + name + "' to a new artboard...");
+    var expr = "asp_copySpotToNewArtboard(" + quoteScriptString(name) + "," +
+      Number(rect[0]) + "," + Number(rect[1]) + "," + Number(rect[2]) + "," + Number(rect[3]) + ")";
+    hostCall(expr, function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Copy failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Copied " + data.count + " object(s) to new artboard '" + data.artboardName + "'.", "success");
     });
   }
 
@@ -288,6 +345,65 @@
     });
   }
 
+  function handleClearLayer() {
+    setStatus("Creating clear layer...");
+    hostCall("asp_createClearLayer()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Clear layer failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      var msg = "Clear layer created from " + data.count + " object(s).";
+      if (data.offsetApplied === false) { msg += " (Offset couldn't be applied — check the shape.)"; }
+      setStatus(msg, data.offsetApplied === false ? "error" : "success");
+    });
+  }
+
+  function handleAddLayerArtboards() {
+    setStatus("Adding L1/L2/L3 artboards...");
+    hostCall("asp_addLayerArtboards()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Add artboards failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Added 3 artboards: L1, L2, L3.", "success");
+    });
+  }
+
+  function handleCreateLayerFiles() {
+    var baseName = ($("#layerFileBaseName").value || "").trim();
+    setStatus("Creating layer files...");
+    hostCall("asp_createLayerFiles(" + quoteScriptString(baseName) + ")", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Create layer files failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Created " + data.created.length + " file(s) in: " + data.folder, "success");
+    });
+  }
+
+  function handleSeparateLayers() {
+    setStatus("Separating into print layers...");
+    hostCall("asp_separateLayers()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Separation failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      var L = data.layers || {};
+      var parts = [];
+      if (L.white) { parts.push("White " + L.white); }
+      if (L.clearBase) { parts.push("Clear base " + L.clearBase); }
+      if (L.color) { parts.push("Color " + L.color); }
+      if (L.clearTop) { parts.push("Clear top " + L.clearTop); }
+      var made = parts.length;
+      var msg = "Separated " + data.considered + " object(s) into " + made +
+        " artboard(s): " + (parts.join(", ") || "none") + ".";
+      if (data.images > 0) {
+        msg += " " + data.images + " image(s) replaced with bounding boxes — review those areas.";
+      }
+      setStatus(msg, "success");
+    });
+  }
+
   function handleWhiteUnderbase() {
     setStatus("Creating white underbase...");
     hostCall("asp_createWhiteUnderbase()", function (data, reply) {
@@ -309,6 +425,19 @@
         return;
       }
       setStatus("Added " + data.count + " registration mark(s) to artboard " + data.artboard + ".", "success");
+    });
+  }
+
+  function handleCheckDuplicates() {
+    setStatus("Checking for duplicate paths...");
+    hostCall("asp_removeDuplicatePaths()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Duplicate check failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus(data.removed > 0 ?
+        ("Removed " + data.removed + " duplicate path(s). Undo with Cmd+Z.") :
+        "No duplicate paths found.", data.removed > 0 ? "success" : "");
     });
   }
 
@@ -735,7 +864,7 @@
     source.textContent = String(index + 1);
     name.textContent = layer.name || ("Layer " + String(index + 1));
     meta.className = "layer-meta";
-    meta.textContent = layer.sourceType + " " + layer.sourceRef + " / " + layer.itemCount + " items";
+    meta.textContent = layer.sourceType + " " + layer.sourceRef;
 
     title.appendChild(source);
     title.appendChild(name);
@@ -751,11 +880,45 @@
       cs = new CSInterface();
     }
 
+    // Tooltip: show data-tooltip text in floating tip div on button hover.
+    var tip = document.getElementById("vectraTip");
+    if (tip) {
+      document.addEventListener("mouseover", function (e) {
+        var el = e.target;
+        while (el && el !== document.body) {
+          if (el.getAttribute && el.getAttribute("data-tooltip")) {
+            tip.textContent = el.getAttribute("data-tooltip");
+            tip.classList.add("visible");
+            return;
+          }
+          el = el.parentElement;
+        }
+        tip.classList.remove("visible");
+      });
+      document.addEventListener("mouseout", function (e) {
+        var to = e.relatedTarget;
+        while (to && to !== document.body) {
+          if (to.getAttribute && to.getAttribute("data-tooltip")) { return; }
+          to = to.parentElement;
+        }
+        tip.classList.remove("visible");
+      });
+    }
+
     $("#scanBtn").addEventListener("click", handleScan);
+    $("#preflightBtn").addEventListener("click", function () {
+      setStatus("Running preflight...");
+      runPreflight();
+    });
     $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
     $("#exportCutBtn").addEventListener("click", handleExportCut);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
+    $("#checkDuplicatesBtn").addEventListener("click", handleCheckDuplicates);
     $("#whiteUnderbaseBtn").addEventListener("click", handleWhiteUnderbase);
+    $("#clearLayerBtn").addEventListener("click", handleClearLayer);
+    $("#addLayerArtboardsBtn").addEventListener("click", handleAddLayerArtboards);
+    $("#separateLayersBtn").addEventListener("click", handleSeparateLayers);
+    $("#createLayerFilesBtn").addEventListener("click", handleCreateLayerFiles);
     $("#regMarksBtn").addEventListener("click", handleRegMarks);
     $("#alignBtn").addEventListener("click", handleAlign);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
