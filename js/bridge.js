@@ -1,4 +1,4 @@
-// bridge.js - shared CEP <-> ExtendScript bridge for all Vectra panels.
+// bridge.js - shared CEP <-> ExtendScript bridge for all JPlak panels.
 // Loads host.jsx once, verifies required functions exist, and exposes a small
 // call/withHost API. ES5-only (CEP CEF).
 
