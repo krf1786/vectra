@@ -32,8 +32,12 @@
       "asp_releaseAllClipMasks", "asp_fixOverprint", "asp_exportPerSheet",
       "asp_removeDuplicatePaths", "asp_closeOpenCutPaths", "asp_addRegistrationMarks",
       "asp_createWhiteUnderbase", "asp_exportCutFile",
-      "asp_createClearLayer", "asp_addLayerArtboards", "asp_createLayerFiles",
-      "asp_copySpotToNewArtboard", "asp_separateLayers"
+      "asp_createClearLayer", "asp_createLayerFiles",
+      "asp_createProductionLayers", "asp_createLaserDocument",
+      "asp_copySpotToNewArtboard", "asp_separateLayers",
+      "asp_promptMimakiJob", "asp_generateMimakiReport",
+      "asp_activeDocumentPdfSourceInfo", "asp_renameArtboardsFromNames",
+      "asp_renameArtboardsFromPlacedPDFs", "asp_groupEachArtboard"
     ]
   });
   var cs = bridge.cs;
@@ -334,6 +338,18 @@
     });
   }
 
+  function handleCreateLaserDocument() {
+    setStatus("Creating laser document from the active document...");
+    hostCall("asp_createLaserDocument()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Laser document failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus("Created laser document with " + data.registerCount + " black mark(s) and " +
+        data.cutCount + " CutContour object(s). Black marks are hidden in the print document.", "success");
+    });
+  }
+
   function handleExportSheets() {
     setStatus("Exporting per-sheet PDFs...");
     hostCall("asp_exportPerSheet()", function (data, reply) {
@@ -358,26 +374,34 @@
     });
   }
 
-  function handleAddLayerArtboards() {
-    setStatus("Adding L1/L2/L3 artboards...");
-    hostCall("asp_addLayerArtboards()", function (data, reply) {
+  function handleCreateLayerFiles() {
+    var baseName = ($("#layerFileBaseName").value || "").trim();
+    setStatus("Exporting print-pass files...");
+    hostCall("asp_createLayerFiles(" + quoteScriptString(baseName) + ")", function (data, reply) {
       if (!data || !data.ok) {
-        setStatus("Add artboards failed: " + ((data && data.error) || String(reply)), "error");
+        setStatus("Pass export failed: " + ((data && data.error) || String(reply)), "error");
         return;
       }
-      setStatus("Added 3 artboards: L1, L2, L3.", "success");
+      setStatus("Exported " + data.created.length + " pass file(s) in print order to: " + data.folder, "success");
     });
   }
 
-  function handleCreateLayerFiles() {
-    var baseName = ($("#layerFileBaseName").value || "").trim();
-    setStatus("Creating layer files...");
-    hostCall("asp_createLayerFiles(" + quoteScriptString(baseName) + ")", function (data, reply) {
-      if (!data || !data.ok) {
-        setStatus("Create layer files failed: " + ((data && data.error) || String(reply)), "error");
+  function handleMimakiReport() {
+    setStatus("Opening job details...");
+    hostCall("asp_promptMimakiJob()", function (details, reply) {
+      if (!details || !details.ok) {
+        if (details && details.cancelled) { setStatus("Mimaki report cancelled."); return; }
+        setStatus("Job details failed: " + ((details && details.error) || String(reply)), "error");
         return;
       }
-      setStatus("Created " + data.created.length + " file(s) in: " + data.folder, "success");
+      setStatus("Generating Mimaki job report...");
+      hostCall("asp_generateMimakiReport(" + quoteScriptString(JSON.stringify(details.job)) + ")", function (data, reportReply) {
+        if (!data || !data.ok) {
+          setStatus("Mimaki report failed: " + ((data && data.error) || String(reportReply)), "error");
+          return;
+        }
+        setStatus("Created two-page Mimaki report: " + data.path, "success");
+      });
     });
   }
 
@@ -418,13 +442,28 @@
   }
 
   function handleRegMarks() {
+    var mode = ($("#regMarksMode").value || "both");
     setStatus("Adding registration marks...");
-    hostCall("asp_addRegistrationMarks()", function (data, reply) {
+    hostCall("asp_addRegistrationMarks(" + quoteScriptString(mode) + ")", function (data, reply) {
       if (!data || !data.ok) {
         setStatus("Registration marks failed: " + ((data && data.error) || String(reply)), "error");
         return;
       }
-      setStatus("Added " + data.count + " registration mark(s) to artboard " + data.artboard + ".", "success");
+      setStatus("Added " + data.count + " " + data.modeLabel + " around " +
+        data.artWidthIn + " x " + data.artHeightIn + " in artwork on artboard " + data.artboard + ".", "success");
+    });
+  }
+
+  function handleCreateProductionLayers() {
+    setStatus("Creating CutContour and White layers...");
+    hostCall("asp_createProductionLayers()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Layer creation failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+      setStatus(data.created > 0 ?
+        ("Created " + data.created + " layer(s); CutContour is in front and White is behind.") :
+        "CutContour and White layers already exist.", "success");
     });
   }
 
@@ -473,6 +512,204 @@
       setStatus("Stacked " + data.layers + " layer(s), " + data.paths + " path(s) onto '" +
         data.artboardName + "'.", "success");
     });
+  }
+
+  function handleRenameResult(data, reply, fallbackLabel) {
+    if (!data || !data.ok) {
+      setStatus("Rename failed: " + ((data && data.error) || String(reply)), "error");
+      return;
+    }
+
+    if (data.renamed === 0) {
+      setStatus(fallbackLabel || "No artboards renamed. The combined PDF did not expose source file names.", "error");
+      return;
+    }
+
+    var msg = "Renamed " + data.renamed + " artboard" + (data.renamed === 1 ? "" : "s") + ".";
+    if (data.skipped > 0) {
+      msg += " Skipped " + data.skipped + ".";
+    }
+    setStatus(msg, "success");
+  }
+
+  function handleRenameFromPlacedPdfs(fallbackLabel) {
+    hostCall("asp_renameArtboardsFromPlacedPDFs()", function (data, reply) {
+      handleRenameResult(data, reply, fallbackLabel);
+    });
+  }
+
+  function handleRenameArtboards() {
+    setStatus("Reading combined PDF source names...");
+    hostCall("asp_activeDocumentPdfSourceInfo()", function (info, infoReply) {
+      var names = [];
+      var fallback = "No PDF source names found. If the combined PDF has no bookmark/source titles, JPlak cannot recover the original file names after Illustrator embeds the pages.";
+
+      if (!info || !info.ok) {
+        setStatus("Could not read active document info: " + ((info && info.error) || String(infoReply)), "error");
+        return;
+      }
+
+      if (info.path && /\.pdf$/i.test(info.path)) {
+        names = readCombinedPdfNames(info.path, info.artboards || 0, info.name || "");
+      }
+
+      if (!names.length) {
+        setStatus("No source names found in the combined PDF; trying linked PDF fallback...");
+        handleRenameFromPlacedPdfs(fallback);
+        return;
+      }
+
+      setStatus("Renaming artboards from combined PDF names...");
+      hostCall("asp_renameArtboardsFromNames(" + quoteScriptString(JSON.stringify(names)) + ")", function (data, reply) {
+        handleRenameResult(data, reply, null);
+      });
+    });
+  }
+
+  function handleGroupArtboards() {
+    setStatus("Grouping artwork on each artboard...");
+    hostCall("asp_groupEachArtboard()", function (data, reply) {
+      if (!data || !data.ok) {
+        setStatus("Grouping failed: " + ((data && data.error) || String(reply)), "error");
+        return;
+      }
+
+      var handled = data.grouped + data.alreadyGrouped;
+      if (handled === 0) {
+        setStatus("No visible, unlocked artwork was found on any artboard.", "error");
+        return;
+      }
+
+      var msg = "Grouped " + data.grouped + " artboard" + (data.grouped === 1 ? "" : "s") + ".";
+      if (data.alreadyGrouped > 0) {
+        msg += " " + data.alreadyGrouped + " already " +
+          (data.alreadyGrouped === 1 ? "had one group." : "had a single group.");
+      }
+      if (data.skipped > 0) {
+        msg += " " + data.skipped + " empty or locked.";
+      }
+      setStatus(msg, "success");
+    });
+  }
+
+  function readCombinedPdfNames(pdfPath, limit, docName) {
+    var fs;
+    var text;
+    try {
+      if (typeof require !== "function") { return []; }
+      fs = require("fs");
+      text = fs.readFileSync(pdfPath).toString("binary");
+    } catch (e) {
+      return [];
+    }
+
+    var out = extractPdfTitles(text);
+    var docBase = cleanPdfSourceName(docName || pdfPath);
+    if (docBase) {
+      out = out.filter(function (name) { return name !== docBase; });
+    }
+    if (limit > 1 && out.length <= 1) {
+      return [];
+    }
+    if (limit && out.length > limit) {
+      out = out.slice(0, limit);
+    }
+    return out;
+  }
+
+  function extractPdfTitles(text) {
+    var names = [];
+    var seen = {};
+    var re = /\/Title\s*(\((?:\\.|[^\\)])*\)|<([0-9A-Fa-f\s]+)>)/g;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var decoded = m[2] ? decodePdfHexString(m[2]) : decodePdfLiteralString(m[1]);
+      var clean = cleanPdfSourceName(decoded);
+      if (!clean || seen[clean]) { continue; }
+      seen[clean] = true;
+      names.push(clean);
+    }
+    return names;
+  }
+
+  function cleanPdfSourceName(name) {
+    var clean = String(name || "").replace(/^\s+|\s+$/g, "");
+    if (!clean) { return ""; }
+    clean = clean.replace(/\\/g, "/");
+    clean = clean.substring(clean.lastIndexOf("/") + 1);
+    clean = clean.replace(/\.pdf$/i, "");
+    clean = clean.replace(/[\r\n\t]/g, " ").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+    return clean;
+  }
+
+  function decodePdfLiteralString(raw) {
+    var s = String(raw || "");
+    var bytes = [];
+    var i = 1; // skip opening (
+    var end = Math.max(1, s.length - 1);
+    while (i < end) {
+      var ch = s.charAt(i);
+      if (ch === "\\") {
+        i += 1;
+        if (i >= end) { break; }
+        ch = s.charAt(i);
+        if (ch === "n") { bytes.push(10); }
+        else if (ch === "r") { bytes.push(13); }
+        else if (ch === "t") { bytes.push(9); }
+        else if (ch === "b") { bytes.push(8); }
+        else if (ch === "f") { bytes.push(12); }
+        else if (/[0-7]/.test(ch)) {
+          var oct = ch;
+          var k;
+          for (k = 0; k < 2 && i + 1 < end && /[0-7]/.test(s.charAt(i + 1)); k += 1) {
+            i += 1;
+            oct += s.charAt(i);
+          }
+          bytes.push(parseInt(oct, 8));
+        } else if (ch === "\r" || ch === "\n") {
+          if (ch === "\r" && i + 1 < end && s.charAt(i + 1) === "\n") { i += 1; }
+        } else {
+          bytes.push(ch.charCodeAt(0) & 255);
+        }
+      } else {
+        bytes.push(ch.charCodeAt(0) & 255);
+      }
+      i += 1;
+    }
+    return bytesToString(bytes);
+  }
+
+  function decodePdfHexString(hex) {
+    var clean = String(hex || "").replace(/\s+/g, "");
+    var bytes = [];
+    var i;
+    if (clean.length % 2 === 1) { clean += "0"; }
+    for (i = 0; i < clean.length; i += 2) {
+      bytes.push(parseInt(clean.substr(i, 2), 16));
+    }
+    return bytesToString(bytes);
+  }
+
+  function bytesToString(bytes) {
+    var i;
+    if (bytes.length >= 2 && bytes[0] === 254 && bytes[1] === 255) {
+      var chars = [];
+      for (i = 2; i + 1 < bytes.length; i += 2) {
+        chars.push(String.fromCharCode((bytes[i] << 8) + bytes[i + 1]));
+      }
+      return chars.join("");
+    }
+    try {
+      if (typeof Buffer !== "undefined") {
+        return Buffer.from(bytes).toString("utf8");
+      }
+    } catch (e) {}
+
+    var out = "";
+    for (i = 0; i < bytes.length; i += 1) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
   }
 
   function handleInstallSwatches() {
@@ -881,7 +1118,7 @@
     }
 
     // Tooltip: show data-tooltip text in floating tip div on button hover.
-    var tip = document.getElementById("vectraTip");
+    var tip = document.getElementById("jplakTip");
     if (tip) {
       document.addEventListener("mouseover", function (e) {
         var el = e.target;
@@ -912,15 +1149,19 @@
     });
     $("#exportSheetsBtn").addEventListener("click", handleExportSheets);
     $("#exportCutBtn").addEventListener("click", handleExportCut);
+    $("#createLaserDocumentBtn").addEventListener("click", handleCreateLaserDocument);
     $("#releaseMasksBtn").addEventListener("click", handleReleaseMasks);
     $("#checkDuplicatesBtn").addEventListener("click", handleCheckDuplicates);
     $("#whiteUnderbaseBtn").addEventListener("click", handleWhiteUnderbase);
     $("#clearLayerBtn").addEventListener("click", handleClearLayer);
-    $("#addLayerArtboardsBtn").addEventListener("click", handleAddLayerArtboards);
     $("#separateLayersBtn").addEventListener("click", handleSeparateLayers);
     $("#createLayerFilesBtn").addEventListener("click", handleCreateLayerFiles);
+    $("#mimakiReportBtn").addEventListener("click", handleMimakiReport);
     $("#regMarksBtn").addEventListener("click", handleRegMarks);
+    $("#createProductionLayersBtn").addEventListener("click", handleCreateProductionLayers);
     $("#alignBtn").addEventListener("click", handleAlign);
+    $("#renameArtboardsBtn").addEventListener("click", handleRenameArtboards);
+    $("#groupArtboardsBtn").addEventListener("click", handleGroupArtboards);
     $("#installSwatchesBtn").addEventListener("click", handleInstallSwatches);
     $("#reportBtn").addEventListener("click", handleReport);
     $("#copyReportBtn").addEventListener("click", handleCopyReport);

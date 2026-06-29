@@ -1,4 +1,4 @@
-# Vectra
+# JPlak
 
 A panel for Adobe Illustrator that preps acrylic print-and-cut files for
 RasterLink: it scans a multi-layer/multi-artboard job, preflights it for the
@@ -7,21 +7,21 @@ registration marks, per-sheet export, material usage/nesting estimates, and a
 hole-alignment overlay.
 
 It's a CEP extension (HTML/JS panel ↔ Illustrator's ExtendScript engine). Works
-on Illustrator 2022+ (Windows and macOS).
+on Illustrator 2026 (Windows and macOS).
 
 ---
 
 ## Install
 
 ### Windows (recommended: the bundle)
-1. Get **`vectra-windows.zip`** and unzip it (keep the 3 files together).
+1. Get **`jplak-windows.zip`** and unzip it (keep the 3 files together).
 2. Double-click **`install-windows.bat`** (if SmartScreen warns: *More info →
    Run anyway*). No admin rights needed.
-3. Fully quit and reopen Illustrator → **Window → Extensions → Vectra**.
+3. Fully quit and reopen Illustrator → **Window → Extensions → JPlak**.
 
 ### Mac or Windows: via a ZXP installer
 Install **Anastasiy's Extension Manager** (<https://install.anastasiy.com/>) and
-drag **`vectra.zxp`** onto it. (Avoid the Elements "ZXP Installer" — it rejects
+drag **`jplak.zxp`** onto it. (Avoid the Elements "ZXP Installer" — it rejects
 valid packages.) If it warns the publisher is self-signed, install anyway.
 
 ### macOS (developer install from source)
@@ -29,7 +29,7 @@ From the project folder: `bash install-macos.sh`, then fully restart
 Illustrator. This enables CEP debug mode and copies the extension into
 `~/Library/Application Support/Adobe/CEP/extensions/`.
 
-There's also a second panel, **Vectra Preflight** (Window → Extensions), a
+There's also a second panel, **JPlak Preflight** (Window → Extensions), a
 standalone preflight-only view.
 
 ---
@@ -41,7 +41,8 @@ Click **Scan** at the top. The panel is organized into collapsible cards:
 - **Stack** – the scanned sheets and each one's colors.
 - **Preflight** – issues found, each with a fix button where applicable.
 - **Fix & prep** – install swatches, release masks, add registration marks.
-- **Output** – export per-sheet PDFs, usage report, nesting estimate.
+- **Output** – build print separations, export actual pass PDFs, generate the
+  Mimaki operator report, export per-sheet PDFs, usage report, nesting estimate.
 - **Alignment check** – overlay artboards to verify hole alignment.
 
 The panel matches Illustrator's UI brightness automatically.
@@ -93,18 +94,46 @@ INFO. Many findings have a **Fix** and/or **Select** button:
   swatch CMYK is only an on-screen preview.
 - **Release all clipping masks** – releases every clipping mask in the document
   (unlocks/shows layers first). Undo with Cmd/Ctrl+Z.
+- **Create cut + white layers** – creates top-level **CutContour** and **White**
+  layers when missing, places CutContour in front and White behind the artwork,
+  and leaves CutContour active.
 - **Create white underbase** – duplicates the current selection onto a **White**
   layer (sent to back), fills it **#c7eafb** (the white-plate indicator), and
   insets it **0.1 mm** (Offset Path, expanded) so the white doesn't bleed past
   the ink. Select the artwork first.
-- **Add registration marks** – adds 0.25″ **Register** (100% black) dots to the
-  **active artboard**: one inset 0.5″ into each corner, plus a 2nd mark 2″ right
-  of the top-left for orientation. Each dot gets a concentric **0.625″ white
-  backing circle** (#c7eafb, on the **White** layer, behind the dot) so cameras
-  can read the dot on clear acrylic. Dots live on a **Register** layer;
-  re-running replaces just that artboard's marks.
+- **Add registration marks** – adds 0.25″ **Register** (100% black) dots around
+  the active artboard's production art, using the **CutContour** footprint when
+  available. Mark centers sit 0.5″ outside the art and are distributed evenly
+  around all four sides so no gap exceeds 12″. Choose **White rings + black
+  dots**, **White rings only**, or **Black dots only**. Each White mark is a
+  concentric 0.5″ ring with a 0.25″ center knockout matching the black dot.
+  The artboard expands to contain the marks, and generated separation passes
+  receive aligned copies automatically. Re-running replaces the marks.
 
 ### Output
+- **Separate into print layers** – builds only the passes the job needs, in the
+  default substrate-up order **White → Clear base → Color → Clear top**.
+  Generated artboards and layers are named `Sep: White`, `Sep: Clear base`,
+  `Sep: Color`, and `Sep: Clear top`.
+- **Export L1-L4 pass files** – exports each actual `Sep:` artboard as an
+  isolated print-ready PDF beside the Illustrator file. Existing passes are
+  renumbered consecutively, so a three-pass job produces L1-L3 and a four-pass
+  job produces L1-L4.
+- **Generate Mimaki job report** – creates a two-page operator PDF using two
+  distinct concepts. **P1/P2/P3** are real physical components in back-to-front
+  assembly order; **L1-L4** are Mimaki print passes assigned inside the physical
+  component they print on. One printed component is created automatically.
+  **Add physical component** adds another real piece; leave its L checkboxes
+  empty for cut-only, or select the exact print recipe that belongs on it.
+  Every component has one material, thickness, acrylic color, quantity,
+  optional PDF/JPG/PNG/TIFF/PSD/AI visual, and assembly notes. Page 1 shows an
+  exploded P-component assembly beside the finished render. Page 2 lists the
+  real physical stack and nests each printed component's L recipe inside its
+  card, preventing ink passes from being mistaken for separate acrylic sheets.
+  Material-aware thumbnails distinguish black, white, clear, smoke, mirror, and
+  common colors. L-pass tabs collect RasterLink preset, quality, density, finish
+  notes, and operator notes. Color keys remain labeled MGG, MGM, AG, etc. The
+  file is saved as `<job number> - Mimaki Job Report.pdf` beside the artwork.
 - **Export per-sheet PDFs** – saves each artboard as its own print-ready PDF
   (cropped to that sheet) into a `<filename> - sheets` folder next to your
   document, for RasterLink handoff. Your working file is left untouched (save it
@@ -114,6 +143,12 @@ INFO. Many findings have a **Fix** and/or **Select** button:
   defaulting to `<filename>_CUT`. Artboards are preserved so cut positions match.
   Format follows the extension you choose (.ai / .pdf / .eps). Your original is
   never overwritten.
+- **Create laser document** – builds a new unsaved Illustrator document from
+  the active document with matching artboards and only the **CutContour**
+  vectors plus black **Register** dots. Cut vectors are recognized by either
+  the CutContour spot swatch or a layer named `CutContour`. White registration
+  rings and print art are not copied. The black registration dots are hidden
+  in the source print document, leaving its White rings visible.
 - **Usage report** – a per-sheet table of size, area, cut length, and material,
   with totals by material. **Copy CSV** puts it on the clipboard for quoting.
 - **Nesting** – estimates how many stock sheets a run needs. Set **stock size**
@@ -157,11 +192,11 @@ rebuild (see below).
 
 - **Push a code change to the live Mac panel:** `bash install-macos.sh`, restart
   Illustrator.
-- **Make a distributable package:** `bash build-zxp.sh` → `dist/vectra.zxp`
+- **Make a distributable package:** `bash build-zxp.sh` → `dist/jplak.zxp`
   (signed). The signing tool + self-signed cert live in `tools/` (gitignored);
   cert password is in `build-zxp.sh`.
-- **Windows bundle:** zip `dist/vectra.zxp` + `install-windows.bat` +
-  `WINDOWS-INSTALL.md` together (that's `dist/vectra-windows.zip`).
+- **Windows bundle:** zip `dist/jplak.zxp` + `install-windows.bat` +
+  `WINDOWS-INSTALL.md` together (that's `dist/jplak-windows.zip`).
 
 ---
 
@@ -183,7 +218,7 @@ rebuild (see below).
 ## Folder layout
 
 ```
-vectra/  (repo: acrylic-stack-cep)
+jplak/  (repo: acrylic-stack-cep)
 ├── CSXS/manifest.xml      # extension manifest (panel + preflight)
 ├── index.html             # main panel
 ├── preflight.html         # standalone preflight panel

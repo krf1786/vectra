@@ -512,7 +512,7 @@ input {
   line-height: 1.4;
 }
 
-.vectra-tip {
+.jplak-tip {
   position: fixed;
   bottom: 32px;
   left: var(--space-3);
@@ -529,7 +529,7 @@ input {
   transition: opacity 0.1s ease;
   z-index: 999;
 }
-.vectra-tip.visible { opacity: 1; }
+.jplak-tip.visible { opacity: 1; }
 
 .hint-inline {
   color: var(--muted);

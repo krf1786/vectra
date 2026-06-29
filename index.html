@@ -7,8 +7,8 @@
 <body>
   <div class="panel">
     <header class="panel-header">
-      <h1>Vectra</h1>
-      <span class="version">v0.32.1</span>
+      <h1>JPlak</h1>
+      <span class="version">v0.42.0</span>
     </header>
 
     <div class="toolbar">
@@ -50,7 +50,20 @@
         <div class="sub">
           <div class="btn-row">
             <button id="checkDuplicatesBtn" data-tooltip="Finds and removes exact duplicate paths (same points, same color). Not run on scan — use on demand. Undo with Cmd+Z.">Check duplicates</button>
-            <button id="addLayerArtboardsBtn" data-tooltip="Adds 3 new artboards (L1, L2, L3) matching artboard 1's size, placed to the right of existing artboards.">Add L1/L2/L3</button>
+            <button id="createProductionLayersBtn" data-tooltip="Creates CutContour and White layers if they do not already exist. CutContour is placed in front and White behind the artwork.">Create cut + white layers</button>
+          </div>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Registration marks</span>
+          </div>
+          <div class="control-row">
+            <select id="regMarksMode">
+              <option value="both">White rings + black dots</option>
+              <option value="white">White rings only</option>
+              <option value="black">Black dots only</option>
+            </select>
+            <button id="regMarksBtn" data-tooltip="Places registration marks 0.5&quot; outside the artwork with no gap over 12&quot;. White marks are 0.5&quot; rings with 0.25&quot; center knockouts. Re-running replaces the marks.">Add marks</button>
           </div>
         </div>
         <div class="sub">
@@ -60,14 +73,17 @@
           </div>
         </div>
         <div class="sub">
-          <div class="btn-row">
-            <button id="regMarksBtn" data-tooltip="Adds 0.25&quot; Register dots + 0.5&quot; white backing to active artboard corners. Re-running replaces this artboard's marks.">Reg marks</button>
-            <button id="alignBtn" data-tooltip="Flattens every artboard's vector paths onto one artboard, color-coded per layer (artboard 1 = bottom), to confirm holes line up.">Alignment overlay</button>
-          </div>
+          <button id="alignBtn" data-tooltip="Flattens every artboard's vector paths onto one artboard, color-coded per layer (artboard 1 = bottom), to confirm holes line up.">Alignment overlay</button>
           <label class="check-field">
             <input id="alignCutOnly" type="checkbox" />
             <span>Cut paths only (CutContour)</span>
           </label>
+        </div>
+        <div class="sub">
+          <div class="btn-row">
+            <button id="renameArtboardsBtn" data-tooltip="Renames artboards from source file names stored in a combined PDF. Uses PDF bookmark/source titles without .pdf; duplicate names are numbered.">Name artboards from PDFs</button>
+            <button id="groupArtboardsBtn" data-tooltip="Groups the visible, unlocked artwork on each artboard separately. Each new group is named after its artboard.">Group each artboard</button>
+          </div>
         </div>
       </div>
     </details>
@@ -82,6 +98,9 @@
             <button id="exportSheetsBtn" data-tooltip="Each artboard → print-ready PDF in a '&lt;file&gt; - sheets' folder next to your document. Save doc first; original untouched.">Export sheets</button>
             <button id="exportCutBtn" data-tooltip="Saves a copy with only CutContour paths + Register dots — you pick the path via Save As. Original untouched.">Export cut file</button>
           </div>
+        </div>
+        <div class="sub">
+          <button id="createLaserDocumentBtn" data-tooltip="Creates a new open document from the active document containing only black Register dots and CutContour paths. Hides black registration dots in the print document.">Create laser document</button>
         </div>
         <div class="sub">
           <div class="sub-row">
@@ -105,7 +124,13 @@
             <span class="sub-title">Layer files</span>
           </div>
           <input id="layerFileBaseName" type="text" placeholder="Base file name (e.g. MySign)" />
-          <button id="createLayerFilesBtn" data-tooltip="Exports 3 PDFs to the same folder: &lt;name&gt;~_L1.pdf, ~_L2.pdf, ~_L3.pdf. Save doc first; .ai file untouched.">Create ~_L1 / ~_L2 / ~_L3 files</button>
+          <button id="createLayerFilesBtn" data-tooltip="Exports each generated Sep artboard as its actual print pass: &lt;name&gt;~_L1.pdf through ~_L4.pdf as needed.">Export L1-L4 pass files</button>
+        </div>
+        <div class="sub">
+          <div class="sub-row">
+            <span class="sub-title">Mimaki operator report</span>
+          </div>
+          <button id="mimakiReportBtn" data-tooltip="Builds real P physical components, assigns L print-pass recipes inside them, accepts component visuals, and creates a two-page report with an exploded assembly view.">Generate Mimaki job report</button>
         </div>
         <div class="sub">
           <div class="sub-row">
@@ -128,7 +153,7 @@
       </div>
     </details>
 
-    <div id="vectraTip" class="vectra-tip"></div>
+    <div id="jplakTip" class="jplak-tip"></div>
 
     <div class="status">
       <div id="statusMsg">Ready.</div>

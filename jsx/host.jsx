@@ -3,8 +3,20 @@
 
 var ASP_HOST_FILE = new File($.fileName);
 var ASP_HOST_DIR = ASP_HOST_FILE.parent;
-var ASP_PREVIEW_ARTBOARD_NAME = "Vectra Preview";
-var ASP_PREVIEW_LAYER_NAME = "Vectra Preview";
+var ASP_PREVIEW_ARTBOARD_NAME = "JPlak Preview";
+var ASP_PREVIEW_LAYER_NAME = "JPlak Preview";
+var ASP_LEGACY_PREVIEW_NAME = "Vectra Preview";
+
+function asp_isPreviewName(name) {
+    var n = String(name || "");
+    return n === ASP_PREVIEW_LAYER_NAME || n === ASP_LEGACY_PREVIEW_NAME;
+}
+
+function asp_isPreviewPrefix(name) {
+    var n = String(name || "");
+    return n.indexOf(ASP_PREVIEW_ARTBOARD_NAME) === 0 ||
+        n.indexOf(ASP_LEGACY_PREVIEW_NAME) === 0;
+}
 
 // When true, artwork captured onto a sheet's face is clipped to the cut shape.
 // Currently OFF: clipping PDF artwork (which carries its own nested clip groups)
@@ -221,7 +233,7 @@ function asp_exportPreviewPNG(stackJson) {
         asp_ensureJSON();
 
         var doc = app.activeDocument;
-        var artboardIndex = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+        var artboardIndex = asp_findPreviewArtboardIndex(doc);
         var stack = JSON.parse(stackJson);
 
         if (artboardIndex < 0) {
@@ -229,7 +241,7 @@ function asp_exportPreviewPNG(stackJson) {
             if (!renderResult.ok) {
                 return asp_reply(renderResult);
             }
-            artboardIndex = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+            artboardIndex = asp_findPreviewArtboardIndex(doc);
         }
 
         if (artboardIndex < 0) {
@@ -438,6 +450,42 @@ function asp_getOrCreateLayer(doc, name) {
     return L;
 }
 
+function asp_createProductionLayers() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var cutLayer = asp_getLayerByName(doc, "CutContour");
+        var whiteLayer = asp_getLayerByName(doc, "White");
+        var created = 0;
+
+        if (!cutLayer) {
+            cutLayer = doc.layers.add();
+            cutLayer.name = "CutContour";
+            created += 1;
+        }
+        if (!whiteLayer) {
+            whiteLayer = doc.layers.add();
+            whiteLayer.name = "White";
+            created += 1;
+        }
+
+        try { cutLayer.visible = true; cutLayer.locked = false; } catch (eCut) {}
+        try { whiteLayer.visible = true; whiteLayer.locked = false; } catch (eWhite) {}
+        try { cutLayer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eFront) {}
+        try { whiteLayer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eBack) {}
+        try { doc.activeLayer = cutLayer; } catch (eActive) {}
+        try { app.redraw(); } catch (eRedraw) {}
+
+        return asp_reply({ ok: true, created: created });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Set fill (and clear stroke) on a path/compound/text, recursing into groups.
 function asp_setFillDeep(item, fill) {
     var tn = "";
@@ -590,52 +638,170 @@ function asp_createClearLayer() {
     }
 }
 
-// Add three new artboards (L1, L2, L3) matching the size of artboard 1,
-// placed to the right of the last existing artboard.
-function asp_addLayerArtboards() {
-    try {
-        if (app.documents.length < 1) {
-            return asp_reply({ ok: false, error: "No Illustrator document is open." });
-        }
-        asp_ensureJSON();
-        var doc = app.activeDocument;
-        if (doc.artboards.length < 1) {
-            return asp_reply({ ok: false, error: "No artboards in the document." });
-        }
-
-        var first = doc.artboards[0].artboardRect; // [L, T, R, B]
-        var w = Math.abs(first[2] - first[0]);
-        var h = Math.abs(first[1] - first[3]);
-        var gap = Math.max(36, w * 0.05);
-
-        var maxRight = first[2];
-        var i;
+// Return generated separation artboards in physical print order. Empty passes
+// do not exist, so the returned list is numbered consecutively L1-L4.
+function asp_separationPasses(doc) {
+    var defs = [
+        { name: ASP_SEP_PREFIX + "White", label: "White", ink: "White ink underbase" },
+        { name: ASP_SEP_PREFIX + "Clear base", label: "Clear base", ink: "Clear ink base" },
+        { name: ASP_SEP_PREFIX + "Color", label: "Color", ink: "CMYK / Gold color" },
+        { name: ASP_SEP_PREFIX + "Clear top", label: "Clear top", ink: "Clear ink top coat" }
+    ];
+    var out = [];
+    var d;
+    var i;
+    for (d = 0; d < defs.length; d += 1) {
         for (i = 0; i < doc.artboards.length; i += 1) {
-            if (doc.artboards[i].artboardRect[2] > maxRight) {
-                maxRight = doc.artboards[i].artboardRect[2];
+            if (String(doc.artboards[i].name) === defs[d].name) {
+                out.push({
+                    level: out.length + 1,
+                    artboardIndex: i,
+                    name: defs[d].name,
+                    label: defs[d].label,
+                    ink: defs[d].ink,
+                    rect: doc.artboards[i].artboardRect.slice(0)
+                });
+                break;
             }
         }
+    }
+    return out;
+}
 
-        var names = ["L1", "L2", "L3"];
-        for (i = 0; i < 3; i += 1) {
-            var left = maxRight + gap;
-            var right = left + w;
-            var top = first[1];
-            var bottom = top - h;
-            var ab = doc.artboards.add([left, top, right, bottom]);
-            ab.name = names[i];
-            maxRight = right;
+function asp_sourceArtboardIndex(doc) {
+    var i;
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        var n = String(doc.artboards[i].name);
+        if (n.indexOf(ASP_SEP_PREFIX) !== 0 &&
+            n.indexOf(ASP_OVERLAY_ARTBOARD_NAME) !== 0 &&
+            !asp_isPreviewPrefix(n)) {
+            return i;
         }
+    }
+    return 0;
+}
 
-        return asp_reply({ ok: true, added: 3 });
+function asp_documentFolder(doc) {
+    try {
+        var f = doc.fullName;
+        if (f && f.parent) { return f.parent; }
+    } catch (e) {}
+    return null;
+}
+
+function asp_itemOnTopLevel(item) {
+    try {
+        return item.parent && item.parent.typename === "Layer";
     } catch (e) {
-        return asp_reply({ ok: false, error: e.toString() });
+        return false;
     }
 }
 
-// Export the open (saved) document to three PDFs: <baseName>~_L1.pdf,
-// <baseName>~_L2.pdf, <baseName>~_L3.pdf in the same folder as the original.
-// The .ai file association is restored afterward so the working doc is untouched.
+function asp_itemExcludedFromOutput(item) {
+    try {
+        var ln = String(item.layer.name);
+        if (asp_isPreviewName(ln) || ln === ASP_OVERLAY_LAYER_NAME) { return true; }
+    } catch (e1) {}
+    return false;
+}
+
+// Copy top-level artwork intersecting one source artboard into another document,
+// then fit it proportionally into targetRect. Clipboard copy preserves complex
+// Illustrator appearance better than recursively rebuilding page items.
+function asp_copyArtboardArtwork(sourceDoc, sourceRect, targetDoc, targetLayer, targetRect, sourceLayerName, materialStyle) {
+    var selected = 0;
+    var i;
+    try {
+        sourceDoc.activate();
+        sourceDoc.selection = null;
+        var items = sourceDoc.pageItems;
+        if (sourceLayerName) {
+            var sourceLayer = asp_getLayerByName(sourceDoc, sourceLayerName);
+            if (sourceLayer) { items = sourceLayer.pageItems; }
+        }
+        for (i = 0; i < items.length; i += 1) {
+            var it = items[i];
+            if (!asp_itemOnTopLevel(it) || asp_itemExcludedFromOutput(it)) { continue; }
+            try {
+                if (it.hidden || it.locked || !asp_boundsTouchRect(it.visibleBounds, sourceRect)) { continue; }
+                it.selected = true;
+                selected += 1;
+            } catch (eS) {}
+        }
+        if (selected === 0) { return 0; }
+
+        app.executeMenuCommand("copy");
+        sourceDoc.selection = null;
+        targetDoc.activate();
+        try { targetDoc.activeLayer = targetLayer; } catch (eAL) {}
+        app.executeMenuCommand("pasteInPlace");
+        if (!targetDoc.selection || targetDoc.selection.length === 0) { return 0; }
+
+        var group = null;
+        try {
+            app.executeMenuCommand("group");
+            group = targetDoc.selection[0];
+        } catch (eG) {
+            group = targetDoc.selection[0];
+        }
+        if (!group) { return 0; }
+
+        var b = group.visibleBounds;
+        var gw = Math.max(0.01, Math.abs(b[2] - b[0]));
+        var gh = Math.max(0.01, Math.abs(b[1] - b[3]));
+        var tw = Math.abs(targetRect[2] - targetRect[0]);
+        var th = Math.abs(targetRect[1] - targetRect[3]);
+        var scale = Math.min(tw / gw, th / gh) * 100;
+        try { group.resize(scale, scale, true, true, true, true, 100, Transformation.CENTER); }
+        catch (eR) { try { group.resize(scale, scale); } catch (eR2) {} }
+
+        b = group.visibleBounds;
+        var cx = (b[0] + b[2]) / 2;
+        var cy = (b[1] + b[3]) / 2;
+        var tx = (targetRect[0] + targetRect[2]) / 2;
+        var ty = (targetRect[1] + targetRect[3]) / 2;
+        try { group.translate(tx - cx, ty - cy); } catch (eT) {}
+        if (materialStyle) {
+            try { asp_reportStyleMaterialArtwork(group, materialStyle, targetRect); } catch (eStyle) {}
+        }
+        targetDoc.selection = null;
+        return selected;
+    } catch (e) {
+        try { sourceDoc.selection = null; } catch (e2) {}
+        return 0;
+    }
+}
+
+function asp_exportArtboardAsPdf(sourceDoc, pass, dest) {
+    var temp = null;
+    try {
+        var r = pass.rect;
+        var w = Math.abs(r[2] - r[0]);
+        var h = Math.abs(r[1] - r[3]);
+        temp = app.documents.add(DocumentColorSpace.CMYK, w, h);
+        temp.artboards[0].name = "L" + pass.level + " - " + pass.label;
+        var targetRect = temp.artboards[0].artboardRect;
+        var layer = temp.layers[0];
+        layer.name = "L" + pass.level + " - " + pass.label;
+        var copied = asp_copyArtboardArtwork(sourceDoc, r, temp, layer, targetRect, pass.name);
+        if (copied === 0) { throw new Error("No artwork found on " + pass.name + "."); }
+
+        temp.activate();
+        var opts = new PDFSaveOptions();
+        try { opts.viewAfterSaving = false; } catch (eV) {}
+        temp.saveAs(dest, opts);
+        temp.close(SaveOptions.DONOTSAVECHANGES);
+        sourceDoc.activate();
+        return copied;
+    } catch (e) {
+        try { if (temp) { temp.close(SaveOptions.DONOTSAVECHANGES); } } catch (eC) {}
+        try { sourceDoc.activate(); } catch (eA) {}
+        throw e;
+    }
+}
+
+// Export each actual generated separation artboard as its own pass PDF:
+// <base>~_L1.pdf through <base>~_L4.pdf as needed.
 function asp_createLayerFiles(baseName) {
     try {
         if (app.documents.length < 1) {
@@ -643,41 +809,1751 @@ function asp_createLayerFiles(baseName) {
         }
         asp_ensureJSON();
         var doc = app.activeDocument;
-        if (!doc.saved) {
-            return asp_reply({ ok: false, error: "Save your document (Ctrl/Cmd+S) before creating layer files." });
-        }
-        var origFile = doc.fullName;
-        if (!origFile || !origFile.exists) {
-            return asp_reply({ ok: false, error: "Save the document to disk first." });
+        var folderObj = asp_documentFolder(doc);
+        if (!folderObj) { return asp_reply({ ok: false, error: "Save or open the artwork from disk before exporting pass files." }); }
+        var passes = asp_separationPasses(doc);
+        if (passes.length === 0) {
+            return asp_reply({ ok: false, error: "No generated Sep artboards found. Run 'Separate into print layers' first." });
         }
 
         var safeBase = asp_sanitizeFilename(baseName || "");
-        if (!safeBase) {
-            safeBase = String(doc.name).replace(/\.[^.]+$/, "");
-        }
-
-        var folder = origFile.parent.fsName;
-        var suffixes = ["~_L1", "~_L2", "~_L3"];
-        var opts = new PDFSaveOptions();
-        try { opts.viewAfterSaving = false; } catch (eV) {}
+        if (!safeBase) { safeBase = String(doc.name).replace(/\.[^.]+$/, ""); }
 
         var created = [];
         var i;
-        for (i = 0; i < suffixes.length; i += 1) {
-            var dest = new File(folder + "/" + safeBase + suffixes[i] + ".pdf");
-            doc.saveAs(dest, opts);
-            created.push(dest.name);
+        for (i = 0; i < passes.length; i += 1) {
+            var dest = new File(folderObj.fsName + "/" + safeBase + "~_L" + (i + 1) + ".pdf");
+            asp_exportArtboardAsPdf(doc, passes[i], dest);
+            created.push({ file: dest.name, level: i + 1, pass: passes[i].label });
         }
-
-        // Restore the .ai association so the working doc is untouched.
-        doc.saveAs(origFile, new IllustratorSaveOptions());
-
-        if (created.length === 0) {
-            return asp_reply({ ok: false, error: "Failed to create any layer files." });
+        // Do not leave an obsolete higher-numbered pass beside a newly
+        // exported shorter stack.
+        for (i = passes.length + 1; i <= 4; i += 1) {
+            var stale = new File(folderObj.fsName + "/" + safeBase + "~_L" + i + ".pdf");
+            try { if (stale.exists) { stale.remove(); } } catch (eStale) {}
         }
-
-        return asp_reply({ ok: true, created: created, folder: folder });
+        return asp_reply({ ok: true, created: created, folder: folderObj.fsName });
     } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_reportLeafColorEntry(item) {
+    var tn = "";
+    try { tn = item.typename; } catch (e) { return null; }
+    if (tn === "CompoundPathItem") {
+        try { return item.pathItems.length ? asp_reportLeafColorEntry(item.pathItems[0]) : null; } catch (eC) { return null; }
+    }
+    if (tn === "TextFrame") {
+        try {
+            var tc = item.textRange.characterAttributes.fillColor;
+            if (!asp_isNoColor(tc)) { return asp_colorEntry(tc); }
+        } catch (eT) {}
+        try {
+            var ts = item.textRange.characterAttributes.strokeColor;
+            if (!asp_isNoColor(ts)) { return asp_colorEntry(ts); }
+        } catch (eTS) {}
+        return null;
+    }
+    try { if (item.filled && !asp_isNoColor(item.fillColor)) { return asp_colorEntry(item.fillColor); } } catch (eF) {}
+    try { if (item.stroked && !asp_isNoColor(item.strokeColor)) { return asp_colorEntry(item.strokeColor); } } catch (eS) {}
+    return null;
+}
+
+function asp_reportLegendBadge(name) {
+    var n = asp_normName(name);
+    if (n.indexOf("mirror gold") !== -1 && n.indexOf("gloss") !== -1) { return "MGG"; }
+    if (n.indexOf("mirror gold") !== -1) { return "MGM"; }
+    if (n.indexOf("mirror silver") !== -1 && n.indexOf("gloss") !== -1) { return "MSG"; }
+    if (n.indexOf("mirror silver") !== -1) { return "MSM"; }
+    if (n === "acrylic gold") { return "AG"; }
+    if (n === "black gloss") { return "BG"; }
+    if (n === "black matt") { return "BM"; }
+    if (n.indexOf("white") !== -1) { return "W"; }
+    if (n.indexOf("clear") !== -1 || n === "gloss") { return "CL"; }
+    return "4C";
+}
+
+function asp_reportLegendEntry(name, entry, detail) {
+    entry = entry || { kind: "process", c: 0, m: 0, y: 0, k: 0 };
+    return {
+        name: name,
+        detail: detail || (entry.kind === "spot" ? "Spot" : asp_cmykLabel(entry)),
+        badge: asp_reportLegendBadge(name),
+        c: Number(entry.c || 0),
+        m: Number(entry.m || 0),
+        y: Number(entry.y || 0),
+        k: Number(entry.k || 0),
+        locators: [],
+        locatorKeys: {}
+    };
+}
+
+function asp_reportItemPrints(item, ignoredLayer) {
+    var node = item;
+    while (node) {
+        if (ignoredLayer && node === ignoredLayer) { break; }
+        try { if (node.hidden === true) { return false; } } catch (eH) {}
+        try { if (node.opacity !== undefined && Number(node.opacity) <= 0) { return false; } } catch (eO) {}
+        try {
+            if (node.typename === "Layer" && node.visible === false) { return false; }
+        } catch (eV) {}
+        try { node = node.parent; } catch (eP) { break; }
+        try { if (node && node.typename === "Document") { break; } } catch (eD) {}
+    }
+    return true;
+}
+
+function asp_reportLocatorForItem(item, sourceRect) {
+    var b;
+    try { b = item.visibleBounds; } catch (e) { return null; }
+    var width = Math.max(0.01, Math.abs(sourceRect[2] - sourceRect[0]));
+    var height = Math.max(0.01, Math.abs(sourceRect[1] - sourceRect[3]));
+    var left = Math.max(0, Math.min(1, (b[0] - sourceRect[0]) / width));
+    var right = Math.max(0, Math.min(1, (b[2] - sourceRect[0]) / width));
+    var top = Math.max(0, Math.min(1, (sourceRect[1] - b[1]) / height));
+    var bottom = Math.max(0, Math.min(1, (sourceRect[1] - b[3]) / height));
+    if (right <= left || bottom <= top) { return null; }
+    return { left: left, top: top, right: right, bottom: bottom };
+}
+
+function asp_reportAddLocator(swatch, item, sourceRect) {
+    if (!swatch || !item) { return; }
+    var locator = asp_reportLocatorForItem(item, sourceRect);
+    if (!locator) { return; }
+    var key = Math.round(locator.left * 1000) + ":" + Math.round(locator.top * 1000) + ":" +
+        Math.round(locator.right * 1000) + ":" + Math.round(locator.bottom * 1000);
+    if (swatch.locatorKeys[key]) { return; }
+    swatch.locatorKeys[key] = true;
+    swatch.locators.push(locator);
+}
+
+function asp_reportColorSwatch(passData, name, entry) {
+    var isSpot = entry && entry.kind === "spot";
+    var key = isSpot ? ("spot:" + asp_normName(name)) : "process:4c";
+    if (passData.swatchKeys[key] !== undefined) {
+        return passData.swatches[passData.swatchKeys[key]];
+    }
+    var displayName = isSpot ? name : "CMYK artwork";
+    var displayEntry = isSpot ? entry : { kind: "process", c: 65, m: 45, y: 35, k: 10 };
+    var swatch = asp_reportLegendEntry(displayName, displayEntry,
+        isSpot ? "Used spot color" : "All process-color artwork");
+    passData.swatchKeys[key] = passData.swatches.length;
+    passData.swatches.push(swatch);
+    return swatch;
+}
+
+function asp_reportAddPassTag(passData, name, entry, item, sourceRect) {
+    var key = asp_normName(name);
+    if (key && !passData.tagKeys[key]) {
+        passData.tagKeys[key] = true;
+        passData.tags.push(name);
+    }
+    if (passData.label === "Color") {
+        asp_reportAddLocator(asp_reportColorSwatch(passData, name, entry), item, sourceRect);
+    } else if (passData.swatches.length > 0) {
+        asp_reportAddLocator(passData.swatches[0], item, sourceRect);
+    }
+}
+
+function asp_reportPassData(doc, sourceRect, passes) {
+    var data = [];
+    var byLabel = {};
+    var i;
+    for (i = 0; i < passes.length; i += 1) {
+        var row = {
+            label: passes[i].label,
+            tags: [],
+            tagKeys: {},
+            swatchKeys: {},
+            swatches: []
+        };
+        if (passes[i].label === "White") {
+            row.swatches.push(asp_reportLegendEntry("White ink",
+                { kind: "spot", c: 10, m: 0, y: 0, k: 0 }, "White spot"));
+        } else if (passes[i].label === "Clear base" || passes[i].label === "Clear top") {
+            row.swatches.push(asp_reportLegendEntry("Clear ink",
+                { kind: "spot", c: 0, m: 0, y: 0, k: 20 }, "Clear spot"));
+        }
+        data.push(row);
+        byLabel[row.label] = row;
+    }
+
+    for (i = 0; i < passes.length; i += 1) {
+        var pass = passes[i];
+        var passRow = byLabel[pass.label];
+        var passLayer = asp_getLayerByName(doc, pass.name);
+        if (!passRow || !passLayer) { continue; }
+        var leaves = [];
+        var j;
+        try {
+            for (j = 0; j < passLayer.pageItems.length; j += 1) {
+                var rootItem = passLayer.pageItems[j];
+                if (!asp_itemOnTopLevel(rootItem)) { continue; }
+                try {
+                    if (!asp_boundsTouchRect(rootItem.visibleBounds, pass.rect)) { continue; }
+                } catch (eB) { continue; }
+                asp_collectLeaves(rootItem, leaves);
+            }
+        } catch (eL) {}
+
+        for (j = 0; j < leaves.length; j += 1) {
+            var item = leaves[j];
+            if (!asp_reportItemPrints(item, passLayer) || !asp_centerInRect(item, pass.rect) ||
+                asp_itemIsCut(item)) { continue; }
+            if (pass.label !== "Color") {
+                if (passRow.swatches.length > 0) {
+                    asp_reportAddLocator(passRow.swatches[0], item, pass.rect);
+                }
+                continue;
+            }
+
+            var rawName = asp_leafSpotName(item);
+            var entry = asp_reportLeafColorEntry(item);
+            var displayName = rawName;
+            if (!displayName && entry) {
+                displayName = entry.kind === "spot" ? entry.name : "CMYK artwork";
+            }
+            if (!displayName) { displayName = "CMYK artwork"; }
+            asp_reportAddPassTag(passRow, displayName, entry, item, pass.rect);
+        }
+    }
+
+    for (i = 0; i < data.length; i += 1) {
+        delete data[i].tagKeys;
+        delete data[i].swatchKeys;
+        var swatchIndex;
+        for (swatchIndex = 0; swatchIndex < data[i].swatches.length; swatchIndex += 1) {
+            delete data[i].swatches[swatchIndex].locatorKeys;
+        }
+    }
+    return data;
+}
+
+function asp_reportFindPassData(passData, label) {
+    var i;
+    for (i = 0; i < passData.length; i += 1) {
+        if (passData[i].label === label) { return passData[i]; }
+    }
+    return { label: label, tags: [], swatches: [] };
+}
+
+function asp_promptMimakiJob() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        var doc = app.activeDocument;
+        var passes = asp_separationPasses(doc);
+        if (passes.length === 0) {
+            return asp_reply({ ok: false, error: "No generated Sep artboards found. Run 'Separate into print layers' first." });
+        }
+        var base = String(doc.name).replace(/\.[^.]+$/, "");
+        var sourceIndex = asp_sourceArtboardIndex(doc);
+        var sourceRect = doc.artboards[sourceIndex].artboardRect.slice(0);
+        var detected = asp_reportPassData(doc, sourceRect, passes);
+        var dlg = new Window("dialog", "Mimaki Job Report");
+        dlg.orientation = "column";
+        dlg.alignChildren = ["fill", "top"];
+        dlg.spacing = 8;
+        dlg.margins = [14, 14, 14, 38];
+        dlg.preferredSize.width = 680;
+
+        var intro = dlg.add("statictext", undefined,
+            "Enter the job details, optional supplied render, and the material/setup information for each generated pass.",
+            { multiline: true });
+        intro.preferredSize.width = 640;
+
+        var navigation = dlg.add("group");
+        navigation.orientation = "row";
+        navigation.alignChildren = ["left", "center"];
+        navigation.spacing = 4;
+        var jobNav = navigation.add("button", undefined, "Job");
+        jobNav.preferredSize = [52, 24];
+        var componentNav = navigation.add("group");
+        componentNav.orientation = "row";
+        componentNav.spacing = 3;
+        var navDivider = navigation.add("statictext", undefined, "|");
+        navDivider.preferredSize.width = 8;
+        var passNav = navigation.add("group");
+        passNav.orientation = "row";
+        passNav.spacing = 3;
+
+        var contentDeck = dlg.add("group");
+        contentDeck.orientation = "stack";
+        contentDeck.alignChildren = ["fill", "fill"];
+        contentDeck.preferredSize = [650, 378];
+        var pageEntries = [];
+
+        function showReportPage(entry) {
+            var pageIndex;
+            for (pageIndex = 0; pageIndex < pageEntries.length; pageIndex += 1) {
+                pageEntries[pageIndex].page.visible = pageEntries[pageIndex] === entry;
+                pageEntries[pageIndex].button.enabled = pageEntries[pageIndex] !== entry;
+            }
+            dlg.layout.layout(true);
+        }
+
+        function registerReportPage(page, button, helpTip) {
+            var entry = { page: page, button: button };
+            page.visible = false;
+            button.helpTip = helpTip || button.text;
+            button.onClick = function () { showReportPage(entry); };
+            pageEntries.push(entry);
+            return entry;
+        }
+
+        var jobTab = contentDeck.add("panel", undefined, "");
+        jobTab.orientation = "column";
+        jobTab.alignChildren = ["fill", "top"];
+        jobTab.spacing = 4;
+        jobTab.margins = 10;
+        var jobPage = registerReportPage(jobTab, jobNav, "Job details and finished render");
+
+        function addField(parent, label, value, width) {
+            var row = parent.add("group");
+            row.orientation = "row";
+            row.alignChildren = ["left", "center"];
+            var lab = row.add("statictext", undefined, label);
+            lab.preferredSize.width = 130;
+            var field = row.add("edittext", undefined, value || "");
+            field.preferredSize.width = width || 440;
+            return field;
+        }
+
+        function addChoiceField(parent, label, choices, defaultValue) {
+            var row = parent.add("group");
+            row.orientation = "row";
+            row.alignChildren = ["left", "center"];
+            var lab = row.add("statictext", undefined, label);
+            lab.preferredSize.width = 130;
+            var menu = row.add("dropdownlist", undefined, choices);
+            menu.preferredSize.width = 245;
+            var custom = row.add("edittext", undefined, "");
+            custom.preferredSize.width = 190;
+            custom.enabled = false;
+            custom.helpTip = "Select Other / custom to enter a value.";
+            var found = false;
+            var choiceIndex;
+            for (choiceIndex = 0; choiceIndex < choices.length; choiceIndex += 1) {
+                if (choices[choiceIndex] === defaultValue) {
+                    menu.selection = choiceIndex;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                menu.selection = choices.length - 1;
+                custom.text = defaultValue || "";
+                custom.enabled = true;
+            }
+            menu.onChange = function () {
+                var isCustom = menu.selection && menu.selection.index === choices.length - 1;
+                custom.enabled = isCustom;
+                if (isCustom) { custom.active = true; }
+            };
+            return { menu: menu, custom: custom, choices: choices };
+        }
+
+        function choiceValue(field) {
+            if (!field || !field.menu.selection) { return ""; }
+            if (field.menu.selection.index === field.choices.length - 1) {
+                return field.custom.text;
+            }
+            return field.menu.selection.text;
+        }
+
+        var thicknessChoices = [
+            "1/32 in",
+            "1/16 in",
+            "1/8 in",
+            "3/16 in",
+            "1/4 in",
+            "3/8 in",
+            "1/2 in",
+            "3/4 in",
+            "1 in",
+            "Other / custom"
+        ];
+        var acrylicColorChoices = [
+            "Clear",
+            "White",
+            "Black",
+            "Frosted clear",
+            "Gray / smoke",
+            "Red",
+            "Blue",
+            "Green",
+            "Yellow",
+            "Orange",
+            "Mirror",
+            "Other / custom"
+        ];
+        var jobNumber = addField(jobTab, "Job number", base);
+        var customer = addField(jobTab, "Customer", "");
+        var quantity = addField(jobTab, "Quantity", "1");
+
+        var mirrorRow = jobTab.add("group");
+        mirrorRow.orientation = "row";
+        var mirrorLabel = mirrorRow.add("statictext", undefined, "Print side");
+        mirrorLabel.preferredSize.width = 130;
+        var mirror = mirrorRow.add("dropdownlist", undefined, [
+            "Mirrored / second surface",
+            "Not mirrored / first surface",
+            "Confirm at RIP"
+        ]);
+        mirror.selection = 0;
+        mirror.preferredSize.width = 440;
+
+        var renderPath = addField(jobTab, "Supplied render", "");
+        renderPath.enabled = false;
+        var browseRow = jobTab.add("group");
+        browseRow.orientation = "row";
+        browseRow.add("statictext", undefined, "").preferredSize.width = 130;
+        var browse = browseRow.add("button", undefined, "Choose PDF / image...");
+        var clearRender = browseRow.add("button", undefined, "Clear");
+        browse.onClick = function () {
+            var chosen = File.openDialog("Choose supplied render (PDF, JPG, PNG, TIFF, PSD, or AI)", function (f) {
+                return f instanceof Folder || /\.(pdf|jpe?g|png|tiff?|psd|ai)$/i.test(f.name);
+            }, false);
+            if (chosen) { renderPath.text = chosen.fsName; }
+        };
+        clearRender.onClick = function () { renderPath.text = ""; };
+
+        var componentFields = [];
+        var addComponentRow = jobTab.add("group");
+        addComponentRow.orientation = "row";
+        addComponentRow.add("statictext", undefined, "").preferredSize.width = 130;
+        var addComponent = addComponentRow.add("button", undefined, "Add physical component");
+        addComponentRow.add("statictext", undefined, "Stack order is back to front");
+
+        function renumberComponentTabs() {
+            var c;
+            for (c = 0; c < componentFields.length; c += 1) {
+                componentFields[c].navButton.text = "P" + (c + 1);
+                componentFields[c].navButton.helpTip = "P" + (c + 1) + " " +
+                    (componentFields[c].name.text || "Physical component");
+            }
+        }
+
+        function addPhysicalComponent(includeAllPasses) {
+            var componentNo = componentFields.length + 1;
+            var tab = contentDeck.add("panel", undefined, "");
+            tab.orientation = "column";
+            tab.alignChildren = ["fill", "top"];
+            tab.spacing = 4;
+            tab.margins = 10;
+            var componentNavButton = componentNav.add("button", undefined, "P" + componentNo);
+            componentNavButton.preferredSize = [46, 24];
+            var componentPage = registerReportPage(tab, componentNavButton,
+                "P" + componentNo + " physical component");
+
+            var status = tab.add("statictext", undefined,
+                "One real physical piece. Select its print recipe below, or leave every pass unchecked for cut only.");
+            status.preferredSize.width = 590;
+            var order = addField(tab, "Stack order", String(componentNo));
+            var name = addField(tab, "Component name",
+                includeAllPasses ? "Printed face" : "Physical component " + componentNo);
+            name.onChanging = renumberComponentTabs;
+            var material = addField(tab, "Material", includeAllPasses ? "Clear acrylic" : "Acrylic");
+            var thickness = addChoiceField(tab, "Thickness", thicknessChoices, "1/8 in");
+            var acrylicColor = addChoiceField(tab, "Acrylic color", acrylicColorChoices, "Clear");
+            var quantityField = addField(tab, "Quantity", "1");
+            var visualPath = addField(tab, "Component visual", "");
+            visualPath.enabled = false;
+            var visualRow = tab.add("group");
+            visualRow.orientation = "row";
+            visualRow.add("statictext", undefined, "").preferredSize.width = 130;
+            var chooseVisual = visualRow.add("button", undefined, "Choose PDF / image...");
+            var clearVisual = visualRow.add("button", undefined, "Clear");
+            chooseVisual.onClick = function () {
+                var chosen = File.openDialog("Choose physical component visual (PDF, JPG, PNG, TIFF, PSD, or AI)", function (f) {
+                    return f instanceof Folder || /\.(pdf|jpe?g|png|tiff?|psd|ai)$/i.test(f.name);
+                }, false);
+                if (chosen) { visualPath.text = chosen.fsName; }
+            };
+            clearVisual.onClick = function () { visualPath.text = ""; };
+
+            var recipeRow = tab.add("group");
+            recipeRow.orientation = "row";
+            recipeRow.alignChildren = ["left", "center"];
+            var recipeLabel = recipeRow.add("statictext", undefined, "Print recipe");
+            recipeLabel.preferredSize.width = 130;
+            var passChecks = [];
+            var recipeIndex;
+            for (recipeIndex = 0; recipeIndex < passes.length; recipeIndex += 1) {
+                var check = recipeRow.add("checkbox", undefined,
+                    "L" + (recipeIndex + 1) + " " + passes[recipeIndex].label);
+                check.value = includeAllPasses ? true : false;
+                passChecks.push(check);
+            }
+
+            tab.add("statictext", undefined, "Assembly / component notes");
+            var componentNotes = tab.add("edittext", undefined, "", { multiline: true, scrolling: true });
+            componentNotes.preferredSize = [575, 32];
+            var componentButtons = tab.add("group");
+            componentButtons.orientation = "row";
+            componentButtons.alignment = "left";
+            var addAnother = componentButtons.add("button", undefined, "Add another physical component");
+            var remove = componentButtons.add("button", undefined, "Remove this component");
+
+            var entry = {
+                tab: tab,
+                pageEntry: componentPage,
+                navButton: componentNavButton,
+                order: order,
+                name: name,
+                material: material,
+                thickness: thickness,
+                acrylicColor: acrylicColor,
+                quantity: quantityField,
+                visualPath: visualPath,
+                passChecks: passChecks,
+                notes: componentNotes
+            };
+            componentFields.push(entry);
+            addAnother.onClick = function () { addPhysicalComponent(false); };
+            remove.onClick = function () {
+                var c;
+                for (c = 0; c < componentFields.length; c += 1) {
+                    if (componentFields[c] === entry) {
+                        componentFields.splice(c, 1);
+                        break;
+                    }
+                }
+                contentDeck.remove(tab);
+                componentNav.remove(componentNavButton);
+                for (c = pageEntries.length - 1; c >= 0; c -= 1) {
+                    if (pageEntries[c] === componentPage) {
+                        pageEntries.splice(c, 1);
+                        break;
+                    }
+                }
+                renumberComponentTabs();
+                showReportPage(jobPage);
+            };
+            renumberComponentTabs();
+            showReportPage(componentPage);
+        }
+        addComponent.onClick = function () { addPhysicalComponent(false); };
+        addPhysicalComponent(true);
+
+        jobTab.add("statictext", undefined, "Job / operator notes");
+        var notes = jobTab.add("edittext", undefined, "", { multiline: true, scrolling: true });
+        notes.preferredSize = [575, 60];
+
+        var passFields = [];
+        var i;
+        for (i = 0; i < passes.length; i += 1) {
+            var pass = passes[i];
+            var passInfo = asp_reportFindPassData(detected, pass.label);
+            var tab = contentDeck.add("panel", undefined, "");
+            tab.orientation = "column";
+            tab.alignChildren = ["fill", "top"];
+            tab.spacing = 4;
+            tab.margins = 10;
+            var passNavButton = passNav.add("button", undefined,
+                "L" + (i + 1) + " " + pass.label);
+            passNavButton.preferredSize.height = 24;
+            passNavButton.helpTip = "Mimaki print pass L" + (i + 1) + ": " + pass.label;
+            var passPage = registerReportPage(tab, passNavButton, passNavButton.helpTip);
+
+            var detectedText = passInfo.tags.length ? passInfo.tags.join(", ") : "No source material tags detected";
+            var detectedLabel = tab.add("statictext", undefined, "Detected source tags: " + detectedText, { multiline: true });
+            detectedLabel.preferredSize = [590, 42];
+
+            var componentHint = tab.add("statictext", undefined,
+                "Physical material is defined once on the P component tab that owns this pass.");
+            componentHint.preferredSize.width = 590;
+            var preset = addField(tab, "RasterLink preset", "");
+            var quality = addField(tab, "Quality / passes", "");
+            var density = addField(tab, "Ink density", "100%");
+            var colorNotes = addField(tab, "Color / finish notes", "");
+            tab.add("statictext", undefined, "Pass-specific operator notes");
+            var passNotes = tab.add("edittext", undefined, "", { multiline: true, scrolling: true });
+            passNotes.preferredSize = [575, 60];
+
+            passFields.push({
+                label: pass.label,
+                preset: preset,
+                quality: quality,
+                density: density,
+                colorNotes: colorNotes,
+                notes: passNotes,
+                pageEntry: passPage
+            });
+        }
+        showReportPage(jobPage);
+
+        var buttons = dlg.add("group");
+        buttons.alignment = "right";
+        buttons.minimumSize.height = 30;
+        buttons.add("button", undefined, "Cancel", { name: "cancel" });
+        buttons.add("button", undefined, "Generate Report", { name: "ok" });
+
+        if (dlg.show() !== 1) {
+            return asp_reply({ ok: false, cancelled: true });
+        }
+
+        var details = [];
+        for (i = 0; i < passFields.length; i += 1) {
+            details.push({
+                label: passFields[i].label,
+                rasterLinkPreset: passFields[i].preset.text,
+                printQuality: passFields[i].quality.text,
+                density: passFields[i].density.text,
+                colorNotes: passFields[i].colorNotes.text,
+                notes: passFields[i].notes.text
+            });
+        }
+        var physicalComponents = [];
+        for (i = 0; i < componentFields.length; i += 1) {
+            var selectedPasses = [];
+            var passIndex;
+            for (passIndex = 0; passIndex < componentFields[i].passChecks.length; passIndex += 1) {
+                if (componentFields[i].passChecks[passIndex].value) {
+                    selectedPasses.push(passes[passIndex].label);
+                }
+            }
+            physicalComponents.push({
+                order: Number(componentFields[i].order.text) || (i + 1),
+                name: componentFields[i].name.text,
+                material: componentFields[i].material.text,
+                thickness: choiceValue(componentFields[i].thickness),
+                acrylicColor: choiceValue(componentFields[i].acrylicColor),
+                quantity: componentFields[i].quantity.text,
+                visualPath: componentFields[i].visualPath.text,
+                printPasses: selectedPasses,
+                notes: componentFields[i].notes.text
+            });
+        }
+
+        return asp_reply({
+            ok: true,
+            job: {
+                jobNumber: jobNumber.text,
+                customer: customer.text,
+                quantity: quantity.text,
+                printSide: mirror.selection ? mirror.selection.text : "Confirm at RIP",
+                renderPath: renderPath.text,
+                notes: notes.text,
+                physicalComponents: physicalComponents,
+                passDetails: details
+            }
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_reportPageRect(doc, index) {
+    var w = 792;
+    var h = 612;
+    var gap = 36;
+    var left = index * (w + gap);
+    var rect = [left, h, left + w, 0];
+    if (index === 0) {
+        doc.artboards[0].artboardRect = rect;
+    } else {
+        doc.artboards.add(rect);
+    }
+    doc.artboards[index].name = "Report page " + (index + 1);
+    return rect;
+}
+
+function asp_reportText(layer, text, x, y, size, color) {
+    return asp_addText(layer, text, x, y, size, color || asp_rgb(35, 39, 46));
+}
+
+function asp_reportWrapped(layer, text, x, y, size, color, maxChars, leading, maxLines) {
+    var words = String(text || "").replace(/\r/g, " ").replace(/\n/g, " \n ").split(/\s+/);
+    var lines = [];
+    var line = "";
+    var i;
+    for (i = 0; i < words.length; i += 1) {
+        if (words[i] === "\n") {
+            if (line) { lines.push(line); line = ""; }
+            continue;
+        }
+        var next = line ? (line + " " + words[i]) : words[i];
+        if (next.length > maxChars && line) {
+            lines.push(line);
+            line = words[i];
+        } else {
+            line = next;
+        }
+    }
+    if (line) { lines.push(line); }
+    if (maxLines && lines.length > maxLines) {
+        lines = lines.slice(0, maxLines);
+        lines[maxLines - 1] = lines[maxLines - 1].replace(/[. ]+$/, "") + "...";
+    }
+    for (i = 0; i < lines.length; i += 1) {
+        asp_reportText(layer, lines[i], x, y - i * leading, size, color);
+    }
+    return y - lines.length * leading;
+}
+
+function asp_reportCheckbox(layer, label, x, y) {
+    var stroke = asp_rgb(75, 82, 92);
+    asp_rect(layer, x, y, 11, 11, asp_rgb(255, 255, 255), stroke, 100);
+    asp_reportText(layer, label, x + 18, y - 1, 9, asp_rgb(55, 61, 70));
+}
+
+function asp_reportHeader(layer, pageRect, title, subtitle, pageNo, pageCount) {
+    var x = pageRect[0];
+    asp_rect(layer, x, pageRect[1], 792, 52, asp_rgb(29, 34, 43), asp_rgb(29, 34, 43), 100);
+    asp_reportText(layer, title, x + 34, pageRect[1] - 18, 20, asp_rgb(255, 255, 255));
+    asp_reportText(layer, subtitle, x + 34, pageRect[1] - 40, 9, asp_rgb(192, 201, 214));
+    asp_reportText(layer, "JPlak  |  Page " + pageNo + " of " + pageCount,
+        x + 650, pageRect[1] - 34, 8, asp_rgb(192, 201, 214));
+}
+
+function asp_reportCard(layer, left, top, width, height, fill, stroke) {
+    return asp_rect(layer, left, top, width, height, fill || asp_rgb(248, 249, 251),
+        stroke || asp_rgb(215, 219, 226), 100);
+}
+
+function asp_reportPassAccent(label) {
+    if (label === "White") { return asp_rgb(125, 198, 226); }
+    if (label === "Clear base" || label === "Clear top") { return asp_rgb(155, 164, 178); }
+    return asp_rgb(197, 148, 53);
+}
+
+function asp_reportPassInstruction(label) {
+    if (label === "White") {
+        return "Print the White spot plate as the underbase for CMYK, acrylic-gold, black, and white-design areas.";
+    }
+    if (label === "Clear base") {
+        return "Print Clear beneath mirror-gold, mirror-silver, and clear-tagged areas before the color pass.";
+    }
+    if (label === "Color") {
+        return "Print the CMYK artwork plus the Gold spot and Acrylic Gold process tint. Verify mirrored orientation before output.";
+    }
+    return "Print the Clear top coat only over artwork tagged Gloss. Confirm the clear density and curing settings.";
+}
+
+function asp_reportSourceColors(doc, sourceRect) {
+    var result = { spots: [], process: [], spotKeys: {}, procKeys: {} };
+    var i;
+    var j;
+    for (i = 0; i < doc.layers.length; i += 1) {
+        var layer = doc.layers[i];
+        var ln = String(layer.name);
+        if (ln.indexOf(ASP_SEP_PREFIX) === 0 || ln === "Register" ||
+            asp_isPreviewName(ln) || ln === ASP_OVERLAY_LAYER_NAME) { continue; }
+        try { if (!layer.visible) { continue; } } catch (eV) {}
+        for (j = 0; j < layer.pageItems.length; j += 1) {
+            var item = layer.pageItems[j];
+            if (!asp_itemOnTopLevel(item)) { continue; }
+            if (asp_isGeneratedOrRegistrationItem(item)) { continue; }
+            try { if (!asp_boundsTouchRect(item.visibleBounds, sourceRect)) { continue; } } catch (eB) { continue; }
+            asp_collectColorsFromItem(item, result);
+        }
+    }
+    return result;
+}
+
+function asp_reportMaterialLine(colors) {
+    var names = [];
+    var i;
+    for (i = 0; i < colors.spots.length; i += 1) {
+        var n = String(colors.spots[i].name);
+        if (asp_isCutSpotName(n) || n === "Register" || n === "[Registration]") { continue; }
+        names.push(n);
+    }
+    if (colors.process.length) { names.push("CMYK artwork"); }
+    return names.length ? names.join(", ") : "No named material swatches detected";
+}
+
+function asp_reportDetailRows(layer, left, top, rows, labelWidth, lineGap) {
+    var i;
+    for (i = 0; i < rows.length; i += 1) {
+        asp_reportText(layer, rows[i][0], left, top - i * lineGap, 7, asp_rgb(105, 112, 123));
+        asp_reportText(layer, rows[i][1] || "-", left + labelWidth, top - i * lineGap, 8, asp_rgb(35, 39, 46));
+    }
+}
+
+function asp_reportGlossOverlay(layer, targetRect) {
+    var l = targetRect[0], t = targetRect[1], r = targetRect[2], b = targetRect[3];
+    var h = Math.abs(t - b);
+    asp_poly(layer, [
+        [l + 8, t - h * 0.12],
+        [r - 8, t - h * 0.28],
+        [r - 8, t - h * 0.38],
+        [l + 8, t - h * 0.22]
+    ], asp_rgb(255, 255, 255), null, 18);
+}
+
+function asp_reportPassDetail(job, label) {
+    var details = job.passDetails || [];
+    var i;
+    for (i = 0; i < details.length; i += 1) {
+        if (String(details[i].label) === label) { return details[i]; }
+    }
+    return {
+        label: label,
+        material: "",
+        thickness: "",
+        acrylicColor: "",
+        rasterLinkPreset: "",
+        printQuality: "",
+        density: "",
+        colorNotes: "",
+        notes: ""
+    };
+}
+
+function asp_reportArrayContains(values, target) {
+    var i;
+    for (i = 0; i < values.length; i += 1) {
+        if (String(values[i]) === String(target)) { return true; }
+    }
+    return false;
+}
+
+function asp_reportPhysicalComponents(job, passes) {
+    var components = [];
+    var supplied = job.physicalComponents || [];
+    var i;
+    var p;
+    if (supplied.length > 0) {
+        for (i = 0; i < supplied.length; i += 1) {
+            components.push({
+                order: Number(supplied[i].order) || (i + 1),
+                name: supplied[i].name || ("Physical component " + (i + 1)),
+                material: supplied[i].material || "Acrylic",
+                thickness: supplied[i].thickness || "",
+                acrylicColor: supplied[i].acrylicColor || "Clear",
+                quantity: supplied[i].quantity || "1",
+                visualPath: supplied[i].visualPath || "",
+                printPasses: supplied[i].printPasses || [],
+                notes: supplied[i].notes || ""
+            });
+        }
+    } else {
+        // Backward compatibility for v0.38 and earlier reports.
+        var legacyCuts = job.cutOnlyLayers || [];
+        var legacyBack = [];
+        var legacyFront = [];
+        for (i = 0; i < legacyCuts.length; i += 1) {
+            var legacy = {
+                order: i + 1,
+                name: legacyCuts[i].name || ("Cut-only layer " + (i + 1)),
+                material: legacyCuts[i].material || "Acrylic",
+                thickness: legacyCuts[i].thickness || "",
+                acrylicColor: legacyCuts[i].acrylicColor || "Clear",
+                quantity: legacyCuts[i].quantity || "1",
+                visualPath: legacyCuts[i].visualPath || "",
+                printPasses: [],
+                notes: legacyCuts[i].notes || ""
+            };
+            if (Number(legacyCuts[i].afterPass || 0) > 0) { legacyFront.push(legacy); }
+            else { legacyBack.push(legacy); }
+        }
+        for (i = 0; i < legacyBack.length; i += 1) { components.push(legacyBack[i]); }
+        var allPasses = [];
+        for (p = 0; p < passes.length; p += 1) { allPasses.push(passes[p].label); }
+        var firstDetail = asp_reportPassDetail(job, passes[0].label);
+        components.push({
+            order: components.length + 1,
+            name: "Printed face",
+            material: firstDetail.material || "Clear acrylic",
+            thickness: firstDetail.thickness || "1/8 in",
+            acrylicColor: firstDetail.acrylicColor || "Clear",
+            quantity: job.quantity || "1",
+            visualPath: "",
+            printPasses: allPasses,
+            notes: ""
+        });
+        for (i = 0; i < legacyFront.length; i += 1) {
+            legacyFront[i].order = components.length + 1;
+            components.push(legacyFront[i]);
+        }
+    }
+    components.sort(function (a, b) {
+        return Number(a.order || 0) - Number(b.order || 0);
+    });
+    for (i = 0; i < components.length; i += 1) {
+        components[i].displayNumber = i + 1;
+    }
+    return components;
+}
+
+function asp_reportComponentPasses(component, passes) {
+    var result = [];
+    var selected = component.printPasses || [];
+    var i;
+    for (i = 0; i < passes.length; i += 1) {
+        if (asp_reportArrayContains(selected, passes[i].label)) {
+            result.push({ pass: passes[i], passIndex: i });
+        }
+    }
+    return result;
+}
+
+function asp_reportPassKeysText(passData) {
+    var swatches = passData.swatches || [];
+    var parts = [];
+    var max = Math.min(swatches.length, 3);
+    var i;
+    for (i = 0; i < max; i += 1) {
+        parts.push(String(swatches[i].badge || "") + " " + String(swatches[i].name || ""));
+    }
+    if (swatches.length > max) { parts.push("+" + (swatches.length - max) + " more"); }
+    return parts.length ? parts.join(" | ") : "No ink key detected";
+}
+
+function asp_reportCmykRgb(entry) {
+    var c = Math.max(0, Math.min(100, Number(entry.c || 0))) / 100;
+    var m = Math.max(0, Math.min(100, Number(entry.m || 0))) / 100;
+    var y = Math.max(0, Math.min(100, Number(entry.y || 0))) / 100;
+    var k = Math.max(0, Math.min(100, Number(entry.k || 0))) / 100;
+    return asp_rgb(
+        Math.round(255 * (1 - c) * (1 - k)),
+        Math.round(255 * (1 - m) * (1 - k)),
+        Math.round(255 * (1 - y) * (1 - k))
+    );
+}
+
+function asp_reportSwatchChip(layer, swatch, left, top, width) {
+    var border = asp_rgb(115, 121, 130);
+    var fill = asp_reportCmykRgb(swatch);
+    var badge = String(swatch.badge || "");
+    var n = asp_normName(swatch.name);
+    if (badge === "CL") {
+        asp_rect(layer, left, top, 22, 22, asp_rgb(226, 229, 233), border, 100);
+        asp_rect(layer, left, top, 11, 11, asp_rgb(255, 255, 255), asp_rgb(255, 255, 255), 100);
+        asp_rect(layer, left + 11, top - 11, 11, 11, asp_rgb(255, 255, 255), asp_rgb(255, 255, 255), 100);
+    } else {
+        asp_rect(layer, left, top, 22, 22, fill, border, 100);
+    }
+    if (n.indexOf("mirror") !== -1) {
+        asp_poly(layer, [
+            [left + 2, top - 3],
+            [left + 20, top - 10],
+            [left + 20, top - 15],
+            [left + 2, top - 8]
+        ], asp_rgb(255, 255, 255), null, 42);
+    }
+    var textColor = Number(swatch.k || 0) > 45 ? asp_rgb(255, 255, 255) : asp_rgb(35, 39, 46);
+    asp_reportText(layer, badge, left + 3, top - 7, badge.length > 2 ? 5 : 6, textColor);
+    asp_reportWrapped(layer, swatch.name, left + 28, top - 2, 7, asp_rgb(35, 39, 46),
+        Math.max(12, Math.floor((width - 30) / 4.2)), 8, 2);
+}
+
+function asp_reportPassSwatches(layer, passData, left, top, width, maxItems) {
+    var swatches = passData.swatches || [];
+    var max = Math.min(swatches.length, maxItems || 6);
+    var colWidth = width / 2;
+    var i;
+    for (i = 0; i < max; i += 1) {
+        var col = i % 2;
+        var row = Math.floor(i / 2);
+        asp_reportSwatchChip(layer, swatches[i], left + col * colWidth, top - row * 27, colWidth - 4);
+    }
+    if (swatches.length > max) {
+        asp_reportText(layer, "+" + (swatches.length - max) + " more detected",
+            left + colWidth, top - 2 * 27 - 20, 7, asp_rgb(100, 108, 120));
+    }
+}
+
+function asp_reportLocatorColor(index) {
+    var colors = [
+        asp_rgb(31, 119, 180),
+        asp_rgb(214, 39, 40),
+        asp_rgb(44, 160, 44),
+        asp_rgb(255, 127, 14),
+        asp_rgb(148, 103, 189),
+        asp_rgb(23, 190, 207),
+        asp_rgb(227, 119, 194),
+        asp_rgb(127, 127, 127)
+    ];
+    return colors[index % colors.length];
+}
+
+function asp_reportOutlineRect(layer, left, top, width, height, color, strokeWidth) {
+    var item = layer.pathItems.rectangle(top, left, width, height);
+    item.filled = false;
+    item.stroked = true;
+    item.strokeColor = color;
+    item.strokeWidth = strokeWidth || 0.75;
+    return item;
+}
+
+function asp_reportSmallSwatch(layer, swatch, left, top, size) {
+    var border = asp_rgb(105, 111, 120);
+    var badge = String(swatch.badge || "");
+    var n = asp_normName(swatch.name);
+    if (badge === "CL") {
+        asp_rect(layer, left, top, size, size, asp_rgb(225, 229, 233), border, 100);
+        asp_rect(layer, left, top, size / 2, size / 2,
+            asp_rgb(255, 255, 255), asp_rgb(255, 255, 255), 100);
+        asp_rect(layer, left + size / 2, top - size / 2, size / 2, size / 2,
+            asp_rgb(255, 255, 255), asp_rgb(255, 255, 255), 100);
+    } else if (badge === "4C") {
+        var half = size / 2;
+        asp_rect(layer, left, top, half, half, asp_rgb(0, 174, 239), border, 100);
+        asp_rect(layer, left + half, top, half, half, asp_rgb(236, 0, 140), border, 100);
+        asp_rect(layer, left, top - half, half, half, asp_rgb(255, 242, 0), border, 100);
+        asp_rect(layer, left + half, top - half, half, half, asp_rgb(35, 31, 32), border, 100);
+    } else {
+        asp_rect(layer, left, top, size, size, asp_reportCmykRgb(swatch), border, 100);
+    }
+    if (n.indexOf("mirror") !== -1) {
+        asp_poly(layer, [
+            [left + 1, top - 2],
+            [left + size - 1, top - size * 0.42],
+            [left + size - 1, top - size * 0.68],
+            [left + 1, top - size * 0.34]
+        ], asp_rgb(255, 255, 255), null, 48);
+    }
+}
+
+function asp_reportCompactUsedSwatches(layer, passData, left, top, width, height, dark) {
+    var swatches = passData.swatches || [];
+    if (swatches.length === 0) {
+        asp_reportText(layer, "No used swatches", left, top - 4, 5, asp_rgb(125, 131, 140));
+        return;
+    }
+    var columns = swatches.length > 4 ? 2 : 1;
+    var rows = Math.ceil(swatches.length / columns);
+    var rowH = Math.max(9, Math.min(12, height / Math.max(1, rows)));
+    var colW = width / columns;
+    var i;
+    for (i = 0; i < swatches.length; i += 1) {
+        var col = columns === 1 ? 0 : Math.floor(i / rows);
+        var row = columns === 1 ? i : (i % rows);
+        var x = left + col * colW;
+        var y = top - row * rowH;
+        var mapColor = asp_reportLocatorColor(i);
+        asp_rect(layer, x, y, 9, 9, mapColor, mapColor, 100);
+        asp_reportText(layer, String(i + 1), x + 2.2, y - 1.4, 5,
+            i === 3 ? asp_rgb(35, 39, 46) : asp_rgb(255, 255, 255));
+        asp_reportSmallSwatch(layer, swatches[i], x + 12, y, 9);
+        var label = String(swatches[i].badge || "") + " " + String(swatches[i].name || "");
+        asp_reportText(layer, label, x + 24, y - 1, columns === 1 ? 5.5 : 5, dark);
+    }
+}
+
+function asp_reportUsedSwatchesList(layer, passData, left, top, width, height, dark, muted) {
+    var swatches = passData.swatches || [];
+    if (swatches.length === 0) {
+        asp_reportText(layer, "No used swatches detected", left, top - 4, 7, muted);
+        return;
+    }
+    var columns = swatches.length > 5 ? 2 : 1;
+    var rows = Math.ceil(swatches.length / columns);
+    var rowH = Math.max(15, Math.min(19, height / Math.max(1, rows)));
+    var colW = width / columns;
+    var i;
+    for (i = 0; i < swatches.length; i += 1) {
+        var col = columns === 1 ? 0 : Math.floor(i / rows);
+        var row = columns === 1 ? i : (i % rows);
+        var x = left + col * colW;
+        var y = top - row * rowH;
+        var mapColor = asp_reportLocatorColor(i);
+        asp_rect(layer, x, y, 13, 13, mapColor, mapColor, 100);
+        asp_reportText(layer, String(i + 1), x + 3.2, y - 2, 7,
+            i === 3 ? asp_rgb(35, 39, 46) : asp_rgb(255, 255, 255));
+        asp_reportSmallSwatch(layer, swatches[i], x + 17, y, 13);
+        var label = String(swatches[i].badge || "") + " " + String(swatches[i].name || "");
+        asp_reportWrapped(layer, label, x + 35, y - 1, columns === 1 ? 7 : 6.2,
+            dark, Math.max(15, Math.floor((colW - 38) / 3.8)), 8, 2);
+    }
+}
+
+function asp_reportDrawObjectMap(reportDoc, layer, passData, sourceRect, targetRect,
+    border, muted, previewPath) {
+    var left = targetRect[0];
+    var top = targetRect[1];
+    var right = targetRect[2];
+    var bottom = targetRect[3];
+    var width = Math.abs(right - left);
+    var height = Math.abs(top - bottom);
+    asp_rect(layer, left, top, width, height, asp_rgb(255, 255, 255), border, 100);
+    asp_reportPlaceFile(reportDoc, layer, previewPath || "", targetRect);
+
+    var sourceW = Math.max(0.01, Math.abs(sourceRect[2] - sourceRect[0]));
+    var sourceH = Math.max(0.01, Math.abs(sourceRect[1] - sourceRect[3]));
+    var innerW = Math.max(1, width - 8);
+    var innerH = Math.max(1, height - 8);
+    var scale = Math.min(innerW / sourceW, innerH / sourceH);
+    var artW = sourceW * scale;
+    var artH = sourceH * scale;
+    var artLeft = left + (width - artW) / 2;
+    var artTop = top - (height - artH) / 2;
+    asp_reportOutlineRect(layer, artLeft, artTop, artW, artH, asp_rgb(185, 191, 200), 0.5);
+
+    var swatches = passData.swatches || [];
+    var i;
+    var j;
+    for (i = 0; i < swatches.length; i += 1) {
+        var color = asp_reportLocatorColor(i);
+        var locators = swatches[i].locators || [];
+        var union = null;
+        for (j = 0; j < locators.length; j += 1) {
+            var loc = locators[j];
+            var x = artLeft + loc.left * artW;
+            var y = artTop - loc.top * artH;
+            var w = Math.max(1.5, (loc.right - loc.left) * artW);
+            var h = Math.max(1.5, (loc.bottom - loc.top) * artH);
+            asp_reportOutlineRect(layer, x, y, w, h, color, 0.8);
+            if (!union) {
+                union = { left: x, top: y, right: x + w, bottom: y - h };
+            } else {
+                if (x < union.left) { union.left = x; }
+                if (y > union.top) { union.top = y; }
+                if (x + w > union.right) { union.right = x + w; }
+                if (y - h < union.bottom) { union.bottom = y - h; }
+            }
+        }
+        if (union) {
+            var badgeX = Math.max(left + 1, Math.min(right - 9, union.left));
+            var badgeY = Math.min(top - 1, Math.max(bottom + 9, union.top));
+            asp_rect(layer, badgeX, badgeY, 8, 8, color, color, 100);
+            asp_reportText(layer, String(i + 1), badgeX + 2, badgeY - 1.2, 4.5,
+                i === 3 ? asp_rgb(35, 39, 46) : asp_rgb(255, 255, 255));
+        }
+    }
+    if (swatches.length === 0) {
+        asp_reportText(layer, "-", left + width / 2 - 2, top - height / 2 + 2, 6, muted);
+    }
+}
+
+function asp_reportExportPassPreview(sourceDoc, pass, suffix) {
+    var passLayer = null;
+    var wasVisible = true;
+    var wasLocked = false;
+    try {
+        sourceDoc.activate();
+        sourceDoc.artboards.setActiveArtboardIndex(pass.artboardIndex);
+        passLayer = asp_getLayerByName(sourceDoc, pass.name);
+        if (passLayer) {
+            try { wasVisible = passLayer.visible; } catch (eV) {}
+            try { wasLocked = passLayer.locked; } catch (eL) {}
+            try { passLayer.visible = true; } catch (eShow) {}
+            try { passLayer.locked = false; } catch (eUnlock) {}
+        }
+        var file = new File(Folder.temp.fsName + "/jplak-report-pass-" +
+            (new Date().getTime()) + "-" + suffix + ".png");
+        var options = new ExportOptionsPNG24();
+        options.artBoardClipping = true;
+        options.antiAliasing = true;
+        options.transparency = true;
+        options.horizontalScale = 60;
+        options.verticalScale = 60;
+        sourceDoc.exportFile(file, ExportType.PNG24, options);
+        if (passLayer) {
+            try { passLayer.visible = wasVisible; } catch (eRestoreV) {}
+            try { passLayer.locked = wasLocked; } catch (eRestoreL) {}
+        }
+        return file.exists ? file : null;
+    } catch (e) {
+        if (passLayer) {
+            try { passLayer.visible = wasVisible; } catch (eRestoreV2) {}
+            try { passLayer.locked = wasLocked; } catch (eRestoreL2) {}
+        }
+        return null;
+    }
+}
+
+function asp_reportMaterialStyle(colorName) {
+    var n = asp_normName(colorName || "clear");
+    var style = {
+        fill: asp_rgb(222, 235, 241),
+        stroke: asp_rgb(55, 67, 76),
+        background: asp_rgb(238, 246, 249),
+        opacity: 58,
+        clear: true,
+        mirror: false
+    };
+    if (n.indexOf("frost") !== -1) {
+        style.fill = asp_rgb(222, 229, 233);
+        style.background = asp_rgb(242, 245, 247);
+        style.opacity = 82;
+        style.clear = true;
+    } else if (n.indexOf("black") !== -1) {
+        style.fill = asp_rgb(38, 41, 47);
+        style.stroke = asp_rgb(238, 241, 245);
+        style.background = asp_rgb(58, 62, 70);
+        style.opacity = 100;
+        style.clear = false;
+    } else if (n.indexOf("white") !== -1) {
+        style.fill = asp_rgb(252, 252, 250);
+        style.stroke = asp_rgb(82, 89, 98);
+        style.background = asp_rgb(225, 229, 234);
+        style.opacity = 100;
+        style.clear = false;
+    } else if (n.indexOf("gray") !== -1 || n.indexOf("grey") !== -1 || n.indexOf("smoke") !== -1) {
+        style.fill = asp_rgb(92, 101, 111);
+        style.stroke = asp_rgb(238, 241, 245);
+        style.background = asp_rgb(173, 181, 190);
+        style.opacity = 82;
+        style.clear = false;
+    } else if (n.indexOf("mirror") !== -1 || n.indexOf("silver") !== -1) {
+        style.fill = asp_rgb(191, 198, 207);
+        style.stroke = asp_rgb(67, 74, 84);
+        style.background = asp_rgb(217, 222, 229);
+        style.opacity = 100;
+        style.clear = false;
+        style.mirror = true;
+    } else if (n.indexOf("red") !== -1) {
+        style.fill = asp_rgb(178, 45, 50);
+        style.stroke = asp_rgb(83, 22, 26);
+        style.background = asp_rgb(225, 146, 150);
+        style.opacity = 92;
+        style.clear = false;
+    } else if (n.indexOf("blue") !== -1) {
+        style.fill = asp_rgb(45, 102, 178);
+        style.stroke = asp_rgb(24, 55, 98);
+        style.background = asp_rgb(151, 184, 226);
+        style.opacity = 92;
+        style.clear = false;
+    } else if (n.indexOf("green") !== -1) {
+        style.fill = asp_rgb(48, 137, 89);
+        style.stroke = asp_rgb(22, 76, 47);
+        style.background = asp_rgb(155, 207, 177);
+        style.opacity = 92;
+        style.clear = false;
+    } else if (n.indexOf("yellow") !== -1) {
+        style.fill = asp_rgb(235, 198, 47);
+        style.stroke = asp_rgb(108, 88, 14);
+        style.background = asp_rgb(248, 226, 139);
+        style.opacity = 94;
+        style.clear = false;
+    } else if (n.indexOf("orange") !== -1) {
+        style.fill = asp_rgb(224, 126, 39);
+        style.stroke = asp_rgb(105, 56, 13);
+        style.background = asp_rgb(242, 184, 127);
+        style.opacity = 94;
+        style.clear = false;
+    } else if (n.indexOf("gold") !== -1) {
+        style.fill = asp_rgb(198, 156, 43);
+        style.stroke = asp_rgb(92, 69, 13);
+        style.background = asp_rgb(231, 207, 132);
+        style.opacity = 100;
+        style.clear = false;
+        style.mirror = n.indexOf("mirror") !== -1;
+    } else if (n.indexOf("purple") !== -1 || n.indexOf("violet") !== -1) {
+        style.fill = asp_rgb(117, 72, 154);
+        style.stroke = asp_rgb(57, 32, 79);
+        style.background = asp_rgb(191, 162, 213);
+        style.opacity = 92;
+        style.clear = false;
+    }
+    return style;
+}
+
+function asp_reportMaterialBackdrop(layer, targetRect, style, border) {
+    var left = targetRect[0];
+    var top = targetRect[1];
+    var width = Math.abs(targetRect[2] - targetRect[0]);
+    var height = Math.abs(targetRect[1] - targetRect[3]);
+    asp_rect(layer, left, top, width, height, style.background, border, 100);
+    if (style.clear) {
+        var cell = 7;
+        var col;
+        var row;
+        for (row = 0; row * cell < height; row += 1) {
+            for (col = 0; col * cell < width; col += 1) {
+                if ((row + col) % 2 === 0) {
+                    asp_rect(layer, left + col * cell, top - row * cell,
+                        Math.min(cell, width - col * cell), Math.min(cell, height - row * cell),
+                        asp_rgb(207, 219, 225), asp_rgb(207, 219, 225), 100);
+                }
+            }
+        }
+    }
+    if (style.mirror) {
+        asp_poly(layer, [
+            [left + 3, top - height * 0.20],
+            [left + width - 3, top - height * 0.38],
+            [left + width - 3, top - height * 0.53],
+            [left + 3, top - height * 0.35]
+        ], asp_rgb(255, 255, 255), null, 52);
+    }
+}
+
+function asp_reportStyleMaterialArtwork(item, style, targetRect) {
+    var tn = "";
+    try { tn = item.typename; } catch (eType) { return; }
+    if (tn === "GroupItem") {
+        var g;
+        try {
+            for (g = 0; g < item.pageItems.length; g += 1) {
+                asp_reportStyleMaterialArtwork(item.pageItems[g], style, targetRect);
+            }
+        } catch (eGroup) {}
+        return;
+    }
+    if (tn === "CompoundPathItem") {
+        var cp;
+        try {
+            for (cp = 0; cp < item.pathItems.length; cp += 1) {
+                asp_reportStyleMaterialArtwork(item.pathItems[cp], style, targetRect);
+            }
+        } catch (eCompound) {}
+        return;
+    }
+    if (tn === "PathItem") {
+        try { if (item.clipping) { return; } } catch (eClip) {}
+        var b = null;
+        try { b = item.visibleBounds; } catch (eBounds) {}
+        if (b) {
+            var targetW = Math.abs(targetRect[2] - targetRect[0]);
+            var targetH = Math.abs(targetRect[1] - targetRect[3]);
+            var itemW = Math.abs(b[2] - b[0]);
+            var itemH = Math.abs(b[1] - b[3]);
+            if (itemW > targetW * 0.92 && itemH > targetH * 0.92) {
+                try { item.opacity = 0; } catch (eBg) {}
+                return;
+            }
+        }
+        var closed = false;
+        try { closed = item.closed; } catch (eClosed) {}
+        if (closed) {
+            try { item.filled = true; item.fillColor = style.fill; } catch (eFill) {}
+        }
+        try {
+            item.stroked = true;
+            item.strokeColor = style.stroke;
+            item.strokeWidth = 0.55;
+        } catch (eStroke) {}
+        try { item.opacity = style.opacity; } catch (eOpacity) {}
+        return;
+    }
+    if (tn === "PlacedItem" || tn === "RasterItem") {
+        try { item.blendingMode = BlendModes.MULTIPLY; } catch (eBlend) {}
+        try { item.opacity = style.clear ? 88 : 100; } catch (eRasterOpacity) {}
+    }
+}
+
+function asp_reportCutOnlyCard(doc, layer, item, cutNumber, pageLeft, top, cardH, dark, muted, border) {
+    var left = pageLeft + 32;
+    var cardW = 728;
+    asp_reportCard(layer, left, top, cardW, cardH, asp_rgb(248, 249, 251), border);
+    asp_rect(layer, left, top, 7, cardH, asp_rgb(76, 82, 92), asp_rgb(76, 82, 92), 100);
+
+    var visualW = cardH >= 44 ? 58 : 36;
+    var visualTarget = [left + 14, top - 6, left + 14 + visualW, top - cardH + 6];
+    var materialStyle = asp_reportMaterialStyle(item.acrylicColor || "");
+    asp_reportMaterialBackdrop(layer, visualTarget, materialStyle, border);
+    if (!asp_reportPlaceFile(doc, layer, item.visualPath || "", visualTarget, materialStyle)) {
+        asp_reportText(layer, "NO VISUAL", left + 17, top - Math.max(18, cardH / 2), 5, muted);
+    }
+
+    var textLeft = left + 24 + visualW;
+    asp_reportText(layer, "C" + cutNumber, textLeft, top - 10, cardH < 40 ? 8 : 11, asp_rgb(76, 82, 92));
+    asp_reportText(layer, item.name || ("Cut-only layer " + cutNumber),
+        textLeft + 36, top - 9, cardH < 40 ? 7 : 9, dark);
+    asp_reportText(layer, "CUT ONLY / NO PRINT", left + 590, top - 9, 7, asp_rgb(156, 64, 54));
+
+    var buildLine = (item.material || "Acrylic") + " | " + (item.thickness || "-") +
+        " | " + (item.acrylicColor || "-") + " | Qty " + (item.quantity || "1");
+    asp_reportText(layer, buildLine, textLeft, top - (cardH < 40 ? 23 : 29), 7, muted);
+    if (cardH >= 44) {
+        asp_reportText(layer, "Position", left + 400, top - 29, 6, muted);
+        asp_reportWrapped(layer, item.stackPosition || "Back-to-front position selected in job setup",
+            left + 444, top - 29, 6, dark, 41, 7, 2);
+    }
+    if (cardH >= 50 && item.notes) {
+        var notesY = top - cardH + 16;
+        asp_reportText(layer, "Notes", textLeft, notesY, 6, muted);
+        asp_reportWrapped(layer, item.notes, textLeft + 32, notesY, 6, dark, 48, 7, 1);
+    }
+}
+
+function asp_reportPlaceFile(doc, layer, path, targetRect, materialStyle) {
+    if (!path) { return false; }
+    var file = new File(path);
+    if (!file.exists) { return false; }
+    if (/\.pdf$/i.test(file.name)) {
+        var pdfDoc = null;
+        try {
+            app.preferences.PDFFileOptions.pageToOpen = 1;
+            try { app.preferences.PDFFileOptions.pDFCropToBox = PDFBoxType.PDFARTBOX; } catch (eBox) {}
+            pdfDoc = app.open(file);
+            var pdfRect = pdfDoc.artboards[0].artboardRect.slice(0);
+            var copied = asp_copyArtboardArtwork(pdfDoc, pdfRect, doc, layer, targetRect, null, materialStyle);
+            pdfDoc.close(SaveOptions.DONOTSAVECHANGES);
+            doc.activate();
+            return copied > 0;
+        } catch (ePdf) {
+            try { if (pdfDoc) { pdfDoc.close(SaveOptions.DONOTSAVECHANGES); } } catch (eClose) {}
+            try { doc.activate(); } catch (eActivate) {}
+            return false;
+        }
+    }
+    try {
+        doc.activate();
+        var placed = doc.placedItems.add();
+        placed.file = file;
+        try { placed.move(layer, ElementPlacement.PLACEATEND); } catch (eM) {}
+        app.redraw();
+        var b = placed.visibleBounds;
+        var pw = Math.max(0.01, Math.abs(b[2] - b[0]));
+        var ph = Math.max(0.01, Math.abs(b[1] - b[3]));
+        var tw = Math.abs(targetRect[2] - targetRect[0]);
+        var th = Math.abs(targetRect[1] - targetRect[3]);
+        var scale = Math.min(tw / pw, th / ph) * 100;
+        try { placed.resize(scale, scale, true, true, true, true, 100, Transformation.CENTER); }
+        catch (eR) { placed.resize(scale, scale); }
+        b = placed.visibleBounds;
+        placed.translate(
+            ((targetRect[0] + targetRect[2]) / 2) - ((b[0] + b[2]) / 2),
+            ((targetRect[1] + targetRect[3]) / 2) - ((b[1] + b[3]) / 2)
+        );
+        if (materialStyle) {
+            try { placed.blendingMode = BlendModes.MULTIPLY; } catch (eBlend) {}
+            try { placed.opacity = materialStyle.clear ? 88 : 100; } catch (eOpacity) {}
+        }
+        try { placed.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function asp_reportDrawComponentVisual(reportDoc, layer, component, sourceDoc, sourceRect, targetRect, border) {
+    var style = asp_reportMaterialStyle(component.acrylicColor || "");
+    var printed = component.printPasses && component.printPasses.length > 0;
+    asp_reportMaterialBackdrop(layer, targetRect, style, border);
+    if (component.visualPath) {
+        return asp_reportPlaceFile(reportDoc, layer, component.visualPath, targetRect, printed ? null : style);
+    }
+    if (printed) {
+        return asp_copyArtboardArtwork(sourceDoc, sourceRect, reportDoc, layer, targetRect, null) > 0;
+    }
+    return false;
+}
+
+function asp_reportExplodedAssembly(reportDoc, layer, components, sourceDoc, sourceRect, panelRect, dark, muted, border) {
+    var left = panelRect[0];
+    var top = panelRect[1];
+    var right = panelRect[2];
+    var bottom = panelRect[3];
+    var width = Math.abs(right - left);
+    var height = Math.abs(top - bottom);
+    var count = Math.max(1, components.length);
+    var gap = count > 4 ? 5 : 10;
+    var slotW = Math.min(92, (width - 16 - gap * (count - 1)) / count);
+    var usedW = slotW * count + gap * (count - 1);
+    var startX = left + (width - usedW) / 2;
+    var visualTop = top - 17;
+    var visualBottom = bottom + 43;
+    var i;
+    for (i = 0; i < components.length; i += 1) {
+        var x = startX + i * (slotW + gap);
+        var cardFill = i % 2 === 0 ? asp_rgb(246, 248, 250) : asp_rgb(238, 241, 245);
+        asp_reportCard(layer, x, visualTop, slotW, Math.abs(visualTop - visualBottom), cardFill, border);
+        var visualRect = [x + 6, visualTop - 6, x + slotW - 6, visualBottom + 6];
+        if (!asp_reportDrawComponentVisual(reportDoc, layer, components[i], sourceDoc, sourceRect, visualRect, border)) {
+            asp_reportText(layer, "NO VISUAL", x + 10, visualTop - 42, 5, muted);
+        }
+        asp_reportText(layer, "P" + (i + 1), x + 4, bottom + 33, 9, asp_rgb(76, 82, 92));
+        asp_reportWrapped(layer, components[i].name || ("Component " + (i + 1)),
+            x + 20, bottom + 33, count > 4 ? 5 : 6, dark,
+            Math.max(7, Math.floor((slotW - 22) / 3.8)), 7, 2);
+        asp_reportWrapped(layer,
+            (components[i].acrylicColor || "-") + " | " + (components[i].thickness || "-"),
+            x + 4, bottom + 12, 5, muted, Math.max(10, Math.floor(slotW / 3.4)), 6, 1);
+        if (i < components.length - 1) {
+            asp_reportText(layer, ">", x + slotW + 1, top - height / 2, 12, muted);
+        }
+    }
+    asp_reportText(layer, "BACK", left + 4, bottom + 2, 6, muted);
+    asp_reportText(layer, "FRONT", right - 30, bottom + 2, 6, muted);
+}
+
+function asp_reportRecipePageLabel(component) {
+    if (!component || !component.recipePageStart) { return ""; }
+    if (component.recipePageStart === component.recipePageEnd) {
+        return "Page " + component.recipePageStart;
+    }
+    return "Pages " + component.recipePageStart + "-" + component.recipePageEnd;
+}
+
+function asp_reportPhysicalSummaryCard(reportDoc, layer, component, componentIndex,
+    sourceDoc, sourceRect, pageLeft, top, cardH, dark, muted, border) {
+    var left = pageLeft + 32;
+    var width = 728;
+    var printed = component.recipePageStart ? true : false;
+    var style = asp_reportMaterialStyle(component.acrylicColor || "");
+    asp_reportCard(layer, left, top, width, cardH, asp_rgb(249, 250, 252), border);
+    asp_rect(layer, left, top, 7, cardH, style.fill, style.stroke, 100);
+
+    var textLeft = left + 30;
+    if (!printed) {
+        var visualRect = [left + 14, top - 8, left + 92, top - cardH + 8];
+        if (!asp_reportDrawComponentVisual(reportDoc, layer, component, sourceDoc, sourceRect, visualRect, border)) {
+            asp_reportText(layer, "NO VISUAL", left + 30, top - Math.max(26, cardH / 2), 6, muted);
+        }
+        textLeft = left + 106;
+    }
+
+    asp_reportText(layer, "P" + (componentIndex + 1), textLeft, top - 15, 14, dark);
+    asp_reportText(layer, component.name || ("Physical component " + (componentIndex + 1)),
+        textLeft + 36, top - 14, 10, dark);
+    asp_reportText(layer, printed ? "PRINTED COMPONENT" : "CUT ONLY / NO PRINT",
+        left + 580, top - 14, 7, printed ? asp_rgb(54, 105, 132) : asp_rgb(156, 64, 54));
+    asp_reportText(layer,
+        (component.material || "Acrylic") + " | " + (component.thickness || "-") +
+        " | " + (component.acrylicColor || "-") + " | Qty " + (component.quantity || "1"),
+        textLeft, top - 34, 7, muted);
+
+    if (printed) {
+        asp_reportText(layer, "Mimaki print recipe: " + asp_reportRecipePageLabel(component),
+            textLeft, top - 51, 7, asp_rgb(54, 105, 132));
+    } else {
+        asp_reportWrapped(layer,
+            component.notes ? "Assembly: " + component.notes : "Cut and assemble; no Mimaki print pass.",
+            textLeft, top - 51, 7, dark, 90, 8, 2);
+    }
+}
+
+function asp_reportPrintRecipePage(reportDoc, layer, pageRect, component, componentIndex,
+    assigned, passData, job, dark, muted, border, pageNo, pageCount) {
+    var px = pageRect[0];
+    asp_reportHeader(layer, pageRect, "Print Recipe - P" + (componentIndex + 1),
+        (component.name || "Printed component") + " | Mimaki pass details", pageNo, pageCount);
+
+    asp_reportCard(layer, px + 36, 535, 720, 60, asp_rgb(247, 248, 250), border);
+    asp_reportText(layer, component.name || ("Physical component " + (componentIndex + 1)),
+        px + 52, 512, 12, dark);
+    asp_reportText(layer,
+        (component.material || "Acrylic") + " | " + (component.thickness || "-") +
+        " | " + (component.acrylicColor || "-") + " | Qty " + (component.quantity || "1"),
+        px + 52, 492, 8, muted);
+    if (component.notes) {
+        asp_reportWrapped(layer, "Assembly note: " + component.notes,
+            px + 398, 512, 8, dark, 47, 10, 3);
+    }
+
+    var count = Math.max(1, assigned.length);
+    var top = 455;
+    var bottom = 42;
+    var gap = 10;
+    var rowH = (top - bottom - gap * Math.max(0, count - 1)) / count;
+    var i;
+    for (i = 0; i < assigned.length; i += 1) {
+        var pass = assigned[i].pass;
+        var passIndex = assigned[i].passIndex;
+        var detail = asp_reportPassDetail(job, pass.label);
+        var detected = asp_reportFindPassData(passData, pass.label);
+        var y = top - i * (rowH + gap);
+        var left = px + 36;
+        var accent = asp_reportPassAccent(pass.label);
+
+        asp_reportCard(layer, left, y, 720, rowH, asp_rgb(249, 250, 252), border);
+        asp_rect(layer, left, y, 7, rowH, accent, accent, 100);
+        asp_reportText(layer, "L" + (passIndex + 1) + " " + pass.label,
+            left + 18, y - 18, 12, dark);
+        var setupLine = (detail.rasterLinkPreset || "-") + " | " + (detail.printQuality || "-") +
+            " | " + (detail.density || "-");
+        if (detail.colorNotes) { setupLine += " | " + detail.colorNotes; }
+        if (detail.notes) { setupLine += " | " + detail.notes; }
+        asp_reportWrapped(layer, setupLine, left + 18, y - 43, 8, muted, 36, 10, 7);
+
+        asp_reportText(layer, "USED SWATCHES", left + 220, y - 18, 6, muted);
+        asp_reportUsedSwatchesList(layer, detected, left + 220, y - 40,
+            215, Math.max(40, rowH - 58), dark, muted);
+
+        asp_reportText(layer, "OBJECT MAP", left + 465, y - 18, 6, muted);
+        asp_reportDrawObjectMap(reportDoc, layer, detected, pass.rect,
+            [left + 465, y - 40, left + 700, y - rowH + 18], border, muted,
+            pass.reportPreviewPath || "");
+    }
+}
+
+function asp_generateMimakiReport(jobJson) {
+    var reportDoc = null;
+    var sourceDoc = null;
+    var passPreviewFiles = [];
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        sourceDoc = app.activeDocument;
+        var folder = asp_documentFolder(sourceDoc);
+        if (!folder) {
+            return asp_reply({ ok: false, error: "Save or open the artwork from disk before generating the report." });
+        }
+        var job = JSON.parse(jobJson || "{}");
+        var passes = asp_separationPasses(sourceDoc);
+        if (passes.length === 0) {
+            return asp_reply({ ok: false, error: "No generated Sep artboards found. Run 'Separate into print layers' first." });
+        }
+
+        var sourceIndex = asp_sourceArtboardIndex(sourceDoc);
+        var sourceRect = sourceDoc.artboards[sourceIndex].artboardRect.slice(0);
+        var artBounds = asp_registrationArtBounds(sourceDoc, sourceRect) || sourceRect;
+        var artW = Math.abs(artBounds[2] - artBounds[0]) / 72;
+        var artH = Math.abs(artBounds[1] - artBounds[3]) / 72;
+        var passData = asp_reportPassData(sourceDoc, sourceRect, passes);
+        var physicalComponents = asp_reportPhysicalComponents(job, passes);
+        var summaryCardH = 72;
+        var summaryGap = 8;
+        var summaryTop = 518;
+        var summaryBottom = 52;
+        var summaryPerPage = Math.max(1,
+            Math.floor((summaryTop - summaryBottom + summaryGap) / (summaryCardH + summaryGap)));
+        var summaryPageCount = Math.max(1,
+            Math.ceil(physicalComponents.length / summaryPerPage));
+        var recipePages = [];
+        var componentIndex;
+        for (componentIndex = 0; componentIndex < physicalComponents.length; componentIndex += 1) {
+            var assignedForComponent = asp_reportComponentPasses(physicalComponents[componentIndex], passes);
+            if (assignedForComponent.length === 0) { continue; }
+            physicalComponents[componentIndex].recipePageStart =
+                2 + summaryPageCount + recipePages.length;
+            var assignedOffset;
+            for (assignedOffset = 0; assignedOffset < assignedForComponent.length; assignedOffset += 2) {
+                recipePages.push({
+                    component: physicalComponents[componentIndex],
+                    componentIndex: componentIndex,
+                    assigned: assignedForComponent.slice(assignedOffset, assignedOffset + 2)
+                });
+            }
+            physicalComponents[componentIndex].recipePageEnd =
+                1 + summaryPageCount + recipePages.length;
+        }
+        var pageCount = 1 + summaryPageCount + recipePages.length;
+        var p;
+        for (p = 0; p < passes.length; p += 1) {
+            var passPreviewFile = asp_reportExportPassPreview(sourceDoc, passes[p], p + 1);
+            if (passPreviewFile) {
+                passPreviewFiles.push(passPreviewFile);
+                passes[p].reportPreviewPath = passPreviewFile.fsName;
+            }
+        }
+
+        reportDoc = app.documents.add(DocumentColorSpace.RGB, 792, 612);
+        var layer = reportDoc.layers[0];
+        layer.name = "Mimaki Job Report";
+        var dark = asp_rgb(35, 39, 46);
+        var muted = asp_rgb(100, 108, 120);
+        var light = asp_rgb(247, 248, 250);
+        var border = asp_rgb(214, 219, 227);
+
+        // Page 1: finished piece + job setup.
+        var page = asp_reportPageRect(reportDoc, 0);
+        asp_reportHeader(layer, page, "Mimaki Job Report",
+            String(job.jobNumber || sourceDoc.name) + "  |  Finished piece and setup", 1, pageCount);
+        var px = page[0];
+        asp_reportCard(layer, px + 32, 535, 728, 68, light, border);
+        asp_reportText(layer, "Finished size", px + 48, 512, 8, muted);
+        asp_reportText(layer, asp_fmtIn(artW) + " x " + asp_fmtIn(artH) + " in  (" +
+            Math.round(artW * 25.4) + " x " + Math.round(artH * 25.4) + " mm)", px + 48, 490, 13, dark);
+        asp_reportText(layer, "Generated print order", px + 330, 512, 8, muted);
+        var orderNames = [];
+        for (p = 0; p < passes.length; p += 1) { orderNames.push("L" + (p + 1) + " " + passes[p].label); }
+        asp_reportText(layer, orderNames.join("  >  "), px + 330, 490, 10, dark);
+        var componentNames = [];
+        var componentIndex;
+        for (componentIndex = 0; componentIndex < physicalComponents.length; componentIndex += 1) {
+            componentNames.push("P" + (componentIndex + 1));
+        }
+
+        asp_reportText(layer, "Exploded physical assembly", px + 38, 447, 11, dark);
+        asp_reportCard(layer, px + 36, 426, 350, 255, asp_rgb(235, 238, 242), border);
+        asp_reportExplodedAssembly(reportDoc, layer, physicalComponents, sourceDoc, sourceRect,
+            [px + 46, 416, px + 376, 181], dark, muted, border);
+        asp_reportText(layer, "P components are shown back to front.", px + 52, 164, 7, muted);
+
+        asp_reportText(layer, "Finished piece", px + 408, 447, 11, dark);
+        asp_reportCard(layer, px + 406, 426, 350, 255, asp_rgb(250, 250, 251), border);
+        var finishedTarget = [px + 422, 410, px + 740, 188];
+        if (!asp_reportPlaceFile(reportDoc, layer, job.renderPath || "", finishedTarget)) {
+            asp_copyArtboardArtwork(sourceDoc, sourceRect, reportDoc, layer, finishedTarget, null);
+            asp_reportGlossOverlay(layer, finishedTarget);
+            asp_reportText(layer, "JPlak assembled preview", px + 422, 176, 7, muted);
+        } else {
+            asp_reportText(layer, "Supplied finished render", px + 422, 176, 7, muted);
+        }
+
+        asp_reportCard(layer, px + 36, 145, 720, 105, light, border);
+        asp_reportText(layer, "Job setup", px + 52, 123, 11, dark);
+        asp_reportDetailRows(layer, px + 52, 102, [
+            ["Job", job.jobNumber || ""],
+            ["Customer", job.customer || ""],
+            ["Quantity", job.quantity || ""]
+        ], 62, 18);
+        asp_reportDetailRows(layer, px + 270, 102, [
+            ["Print side", job.printSide || ""],
+            ["Print passes", String(passes.length)],
+            ["Components", String(physicalComponents.length)],
+            ["Physical stack", componentNames.join(" > ")]
+        ], 72, 16);
+        asp_reportText(layer, "Job notes", px + 505, 102, 7, muted);
+        asp_reportWrapped(layer, job.notes || "None", px + 505, 84, 8, dark, 37, 11, 5);
+
+        // Page 2+: physical stack summary. Printed components point to their
+        // expanded recipe pages instead of carrying tiny mockups here.
+        var summaryPageIndex;
+        for (summaryPageIndex = 0; summaryPageIndex < summaryPageCount; summaryPageIndex += 1) {
+            page = asp_reportPageRect(reportDoc, 1 + summaryPageIndex);
+            px = page[0];
+            var summaryPageNo = 2 + summaryPageIndex;
+            asp_reportHeader(layer, page, summaryPageIndex === 0 ?
+                "Physical Production Stack" : "Physical Production Stack",
+                summaryPageIndex === 0 ?
+                    "Real components first; print recipes are expanded on following pages" :
+                    "Physical stack continued", summaryPageNo, pageCount);
+            asp_reportText(layer, "Build P1 to P" + physicalComponents.length +
+                " from back to front. Printed components reference their recipe page.",
+                px + 36, 535, 10, dark);
+            var startComponent = summaryPageIndex * summaryPerPage;
+            var endComponent = Math.min(physicalComponents.length, startComponent + summaryPerPage);
+            for (componentIndex = startComponent; componentIndex < endComponent; componentIndex += 1) {
+                var localIndex = componentIndex - startComponent;
+                var summaryY = summaryTop - localIndex * (summaryCardH + summaryGap);
+                asp_reportPhysicalSummaryCard(reportDoc, layer, physicalComponents[componentIndex],
+                    componentIndex, sourceDoc, sourceRect, px, summaryY, summaryCardH,
+                    dark, muted, border);
+                if (componentIndex < physicalComponents.length - 1) {
+                    asp_reportText(layer, "NEXT PHYSICAL COMPONENT", px + 620,
+                        summaryY - summaryCardH + 13, 6, muted);
+                }
+            }
+        }
+
+        var recipePageIndex;
+        for (recipePageIndex = 0; recipePageIndex < recipePages.length; recipePageIndex += 1) {
+            var reportPageIndex = 1 + summaryPageCount + recipePageIndex;
+            page = asp_reportPageRect(reportDoc, reportPageIndex);
+            asp_reportPrintRecipePage(reportDoc, layer, page,
+                recipePages[recipePageIndex].component,
+                recipePages[recipePageIndex].componentIndex,
+                recipePages[recipePageIndex].assigned,
+                passData, job, dark, muted, border,
+                reportPageIndex + 1, pageCount);
+        }
+
+        var sourceBase = String(sourceDoc.name).replace(/\.[^.]+$/, "");
+        var base = asp_sanitizeFilename(job.jobNumber || sourceBase);
+        if (!base) { base = asp_sanitizeFilename(sourceBase); }
+        var outFile = new File(folder.fsName + "/" + base + " - Mimaki Job Report.pdf");
+        reportDoc.activate();
+        var opts = new PDFSaveOptions();
+        opts.artboardRange = "1-" + pageCount;
+        try { opts.preserveEditability = false; } catch (ePE) {}
+        try { opts.viewAfterSaving = false; } catch (eVS) {}
+        reportDoc.saveAs(outFile, opts);
+        reportDoc.close(SaveOptions.DONOTSAVECHANGES);
+        sourceDoc.activate();
+        for (p = 0; p < passPreviewFiles.length; p += 1) {
+            try { passPreviewFiles[p].remove(); } catch (eRemove) {}
+        }
+        return asp_reply({ ok: true, path: outFile.fsName, pages: pageCount, passes: passes.length });
+    } catch (e) {
+        try { if (reportDoc) { reportDoc.close(SaveOptions.DONOTSAVECHANGES); } } catch (eC) {}
+        try { if (sourceDoc) { sourceDoc.activate(); } } catch (eA) {}
+        var previewIndex;
+        for (previewIndex = 0; previewIndex < passPreviewFiles.length; previewIndex += 1) {
+            try { passPreviewFiles[previewIndex].remove(); } catch (eRemove2) {}
+        }
         return asp_reply({ ok: false, error: e.toString() });
     }
 }
@@ -687,7 +2563,7 @@ function asp_createLayerFiles(baseName) {
 //
 // Reads the tagged artwork on the source artboard and builds review artboards
 // (one per print layer) to the right of the existing art, so the operator can
-// review the separation and make the final RasterLink files manually.
+// review the separation before exporting the isolated RasterLink pass PDFs.
 //
 // Area tagging is by FILL spot-color name (the existing material swatches):
 //   Mirror gold *     -> metallic gold on mirror   (Clear base, gold tint color)
@@ -1155,6 +3031,7 @@ function asp_separateLayers() {
         for (i = 0; i < leaves.length; i += 1) {
             var it = leaves[i];
             if (!asp_centerInRect(it, rect)) { continue; }
+            if (asp_isGeneratedOrRegistrationItem(it)) { continue; }
             if (asp_itemIsCut(it)) { continue; } // cut paths handled separately
             var info = asp_classifyArea(it);
             items.push(it);
@@ -1198,6 +3075,7 @@ function asp_separateLayers() {
         if (anyGloss) {
             result.clearTop = asp_buildZPlate(doc, rect, ASP_SEP_PREFIX + "Clear top", "cleartop", items, ctx, result);
         }
+        result.registration = asp_syncRegistrationMarksToSeparations(doc, rect);
 
         try { doc.selection = null; } catch (eSf) {}
         try { app.redraw(); } catch (eR) {}
@@ -1249,6 +3127,368 @@ function asp_installMaterialSwatches() {
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
+}
+
+function asp_activeDocumentPdfSourceInfo() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var path = "";
+        try {
+            if (doc.fullName && doc.fullName.fsName) { path = doc.fullName.fsName; }
+        } catch (ePath) {}
+
+        return asp_reply({
+            ok: true,
+            name: String(doc.name || ""),
+            path: path,
+            artboards: doc.artboards.length
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_renameArtboardsFromNames(namesJson) {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+
+        var names = JSON.parse(namesJson || "[]");
+        if (!names || !names.length) {
+            return asp_reply({ ok: false, error: "No PDF source names were supplied." });
+        }
+
+        var doc = app.activeDocument;
+        var used = {};
+        var renamed = 0;
+        var skipped = 0;
+        var details = [];
+        var i;
+
+        for (i = 0; i < doc.artboards.length; i += 1) {
+            var original = String(doc.artboards[i].name);
+            if (i >= names.length) {
+                skipped += 1;
+                details.push({ index: i + 1, from: original, to: "", skipped: true });
+                continue;
+            }
+
+            var baseName = asp_cleanArtboardName(names[i]);
+            if (!baseName) {
+                skipped += 1;
+                details.push({ index: i + 1, from: original, to: "", skipped: true });
+                continue;
+            }
+
+            var nextName = asp_uniqueArtboardName(baseName, used);
+            doc.artboards[i].name = nextName;
+            used[nextName] = true;
+            renamed += 1;
+            details.push({ index: i + 1, from: original, to: nextName, skipped: false });
+        }
+
+        try { app.redraw(); } catch (eR) {}
+
+        return asp_reply({
+            ok: true,
+            renamed: renamed,
+            skipped: skipped,
+            details: details
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_cleanArtboardName(name) {
+    var clean = String(name || "");
+    clean = clean.replace(/[\r\n\t]/g, " ").replace(/^\s+|\s+$/g, "");
+    return clean || "PDF Page";
+}
+
+// Rename each artboard from the linked PDF placed on it. Matching is based on
+// the placed item's overlap area with the artboard, so files do not need to be
+// perfectly centered.
+function asp_renameArtboardsFromPlacedPDFs() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var used = {};
+        var renamed = 0;
+        var skipped = 0;
+        var details = [];
+        var i;
+
+        for (i = 0; i < doc.artboards.length; i += 1) {
+            var original = String(doc.artboards[i].name);
+            var baseName = asp_pdfNameForArtboard(doc, doc.artboards[i].artboardRect);
+            if (!baseName) {
+                skipped += 1;
+                details.push({ index: i + 1, from: original, to: "", skipped: true });
+                continue;
+            }
+
+            var nextName = asp_uniqueArtboardName(baseName, used);
+            doc.artboards[i].name = nextName;
+            used[nextName] = true;
+            renamed += 1;
+            details.push({ index: i + 1, from: original, to: nextName, skipped: false });
+        }
+
+        try { app.redraw(); } catch (eR) {}
+
+        return asp_reply({
+            ok: true,
+            renamed: renamed,
+            skipped: skipped,
+            details: details
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_pdfNameForArtboard(doc, artboardRect) {
+    var artboardBounds = asp_normalizeRect(artboardRect);
+    var bestName = "";
+    var bestArea = 0;
+    var i;
+
+    for (i = 0; i < doc.placedItems.length; i += 1) {
+        var item = doc.placedItems[i];
+        var fileName = asp_pdfPlacedItemName(item);
+        if (!fileName) { continue; }
+
+        var itemBounds;
+        try {
+            itemBounds = asp_normalizeRect(item.geometricBounds);
+        } catch (eB) {
+            continue;
+        }
+
+        var area = asp_rectOverlapArea(artboardBounds, itemBounds);
+        if (area > bestArea) {
+            bestArea = area;
+            bestName = fileName;
+        }
+    }
+
+    return bestName;
+}
+
+function asp_pdfPlacedItemName(item) {
+    try {
+        if (!item.file) { return ""; }
+        var name = decodeURI(String(item.file.name || ""));
+        if (!asp_endsWithPdf(name)) { return ""; }
+        name = name.replace(/\.pdf$/i, "");
+        name = name.replace(/[\r\n\t]/g, " ").replace(/^\s+|\s+$/g, "");
+        return name || "Placed PDF";
+    } catch (e) {
+        return "";
+    }
+}
+
+function asp_endsWithPdf(name) {
+    return /\.pdf$/i.test(String(name || ""));
+}
+
+function asp_uniqueArtboardName(baseName, used) {
+    var name = String(baseName || "Placed PDF");
+    var candidate = name;
+    var suffix = 2;
+    while (used[candidate]) {
+        candidate = name + " " + suffix;
+        suffix += 1;
+    }
+    return candidate;
+}
+
+function asp_normalizeRect(rect) {
+    return {
+        left: Math.min(rect[0], rect[2]),
+        right: Math.max(rect[0], rect[2]),
+        top: Math.max(rect[1], rect[3]),
+        bottom: Math.min(rect[1], rect[3])
+    };
+}
+
+function asp_rectOverlapArea(a, b) {
+    var w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+    var h = Math.max(0, Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom));
+    return w * h;
+}
+
+// Group the top-level artwork assigned to each artboard. Items are assigned by
+// greatest overlap so artwork crossing an artboard edge is never grouped twice.
+function asp_groupEachArtboard() {
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+
+        var doc = app.activeDocument;
+        var buckets = [];
+        var groups = [];
+        var grouped = 0;
+        var alreadyGrouped = 0;
+        var skipped = 0;
+        var itemCount = 0;
+        var i;
+        var j;
+
+        for (i = 0; i < doc.artboards.length; i += 1) { buckets.push([]); }
+
+        for (i = 0; i < doc.pageItems.length; i += 1) {
+            var item = doc.pageItems[i];
+            if (!asp_isGroupableTopLevelItem(item)) { continue; }
+
+            var artboardIndex = asp_bestArtboardForItem(doc, item);
+            if (artboardIndex >= 0) {
+                buckets[artboardIndex].push(item);
+            }
+        }
+
+        doc.selection = null;
+        for (i = 0; i < buckets.length; i += 1) {
+            var items = buckets[i];
+            if (items.length < 1) {
+                skipped += 1;
+                continue;
+            }
+
+            if (items.length === 1 && items[0].typename === "GroupItem") {
+                try {
+                    items[0].name = String(doc.artboards[i].name || ("Artboard " + (i + 1)));
+                    groups.push(items[0]);
+                    alreadyGrouped += 1;
+                    itemCount += 1;
+                    continue;
+                } catch (eExisting) {}
+            }
+
+            doc.selection = null;
+            var selected = 0;
+            for (j = 0; j < items.length; j += 1) {
+                try {
+                    items[j].selected = true;
+                    selected += 1;
+                } catch (eSelect) {}
+            }
+
+            if (selected < 1) {
+                skipped += 1;
+                continue;
+            }
+
+            if (selected === 1 && doc.selection[0].typename !== "GroupItem") {
+                var singleItem = doc.selection[0];
+                var parentLayer = singleItem.parent;
+                var singleGroup = parentLayer.groupItems.add();
+                singleItem.move(singleGroup, ElementPlacement.PLACEATEND);
+                doc.selection = null;
+                singleGroup.selected = true;
+            } else {
+                app.executeMenuCommand("group");
+            }
+
+            if (doc.selection && doc.selection.length === 1 &&
+                doc.selection[0].typename === "GroupItem") {
+                var group = doc.selection[0];
+                try { group.name = String(doc.artboards[i].name || ("Artboard " + (i + 1))); } catch (eName) {}
+                groups.push(group);
+                grouped += 1;
+                itemCount += selected;
+            } else {
+                doc.selection = null;
+                return asp_reply({
+                    ok: false,
+                    error: "Illustrator could not group the artwork on artboard " + (i + 1) + "."
+                });
+            }
+        }
+
+        doc.selection = null;
+        for (i = 0; i < groups.length; i += 1) {
+            try { groups[i].selected = true; } catch (eFinalSelect) {}
+        }
+        try { app.redraw(); } catch (eRedraw) {}
+
+        return asp_reply({
+            ok: true,
+            grouped: grouped,
+            alreadyGrouped: alreadyGrouped,
+            skipped: skipped,
+            items: itemCount
+        });
+    } catch (e) {
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
+function asp_isGroupableTopLevelItem(item) {
+    try {
+        if (!item || item.locked || item.hidden) { return false; }
+        if (item.guides === true) { return false; }
+
+        var parent = item.parent;
+        if (!parent) { return false; }
+        if (parent.typename !== "Layer" && parent.typename !== "Document") { return false; }
+
+        while (parent && parent.typename !== "Document") {
+            if (parent.locked || parent.visible === false) { return false; }
+            parent = parent.parent;
+        }
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function asp_bestArtboardForItem(doc, item) {
+    var itemBounds;
+    try {
+        itemBounds = asp_normalizeRect(item.visibleBounds);
+    } catch (eBounds) {
+        return -1;
+    }
+
+    var bestIndex = -1;
+    var bestArea = 0;
+    var i;
+    for (i = 0; i < doc.artboards.length; i += 1) {
+        var artboardBounds = asp_normalizeRect(doc.artboards[i].artboardRect);
+        var area = asp_rectOverlapArea(artboardBounds, itemBounds);
+        if (area > bestArea) {
+            bestArea = area;
+            bestIndex = i;
+        }
+    }
+
+    if (bestIndex < 0) {
+        var centerX = (itemBounds.left + itemBounds.right) / 2;
+        var centerY = (itemBounds.top + itemBounds.bottom) / 2;
+        for (i = 0; i < doc.artboards.length; i += 1) {
+            var bounds = asp_normalizeRect(doc.artboards[i].artboardRect);
+            if (centerX >= bounds.left && centerX <= bounds.right &&
+                centerY >= bounds.bottom && centerY <= bounds.top) {
+                return i;
+            }
+        }
+    }
+    return bestIndex;
 }
 
 // Rename a spot swatch (used by preflight "Fix" for misnamed/miscased spots).
@@ -1858,6 +4098,226 @@ function asp_exportCutFile() {
     }
 }
 
+function asp_itemOrCompoundUsesSpot(item, name) {
+    if (asp_itemUsesSpot(item, name)) { return true; }
+    try {
+        if (item.typename === "CompoundPathItem") {
+            var i;
+            for (i = 0; i < item.pathItems.length; i += 1) {
+                if (asp_itemUsesSpot(item.pathItems[i], name)) { return true; }
+            }
+        }
+    } catch (e) {}
+    return false;
+}
+
+function asp_collectLaserItems(doc, kind) {
+    var out = [];
+    var i;
+    for (i = 0; i < doc.compoundPathItems.length; i += 1) {
+        var compound = doc.compoundPathItems[i];
+        try {
+            if ((kind === "cut" && (asp_itemIsCut(compound) || asp_itemOnNamedLayer(compound, "CutContour"))) ||
+                (kind === "register" && asp_itemOrCompoundUsesSpot(compound, "Register"))) {
+                out.push(compound);
+            }
+        } catch (eCompound) {}
+    }
+
+    for (i = 0; i < doc.pathItems.length; i += 1) {
+        var path = doc.pathItems[i];
+        try {
+            if (path.parent && path.parent.typename === "CompoundPathItem") { continue; }
+            if ((kind === "cut" && (asp_itemIsCut(path) || asp_itemOnNamedLayer(path, "CutContour"))) ||
+                (kind === "register" && asp_itemUsesSpot(path, "Register"))) {
+                out.push(path);
+            }
+        } catch (ePath) {}
+    }
+    return out;
+}
+
+function asp_itemOnNamedLayer(item, name) {
+    try { return String(item.layer.name) === String(name); } catch (e) { return false; }
+}
+
+function asp_makeLayersEditable(layers, states) {
+    var i;
+    for (i = 0; i < layers.length; i += 1) {
+        var layer = layers[i];
+        var visible = true;
+        var locked = false;
+        try { visible = layer.visible; } catch (eVisible) {}
+        try { locked = layer.locked; } catch (eLocked) {}
+        states.push({ layer: layer, visible: visible, locked: locked });
+        try { layer.visible = true; layer.locked = false; } catch (eEdit) {}
+    }
+}
+
+function asp_restoreLayerStates(states) {
+    var i;
+    for (i = states.length - 1; i >= 0; i -= 1) {
+        try {
+            states[i].layer.locked = false;
+            states[i].layer.visible = states[i].visible;
+            states[i].layer.locked = states[i].locked;
+        } catch (e) {}
+    }
+}
+
+function asp_copyItemsToLaserDocument(sourceDoc, items, targetDoc, targetLayer) {
+    sourceDoc.activate();
+    sourceDoc.selection = null;
+    var states = [];
+    var selected = 0;
+    var i;
+
+    try {
+        for (i = 0; i < items.length; i += 1) {
+            var hidden = false;
+            var locked = false;
+            try { hidden = items[i].hidden; } catch (eHidden) {}
+            try { locked = items[i].locked; } catch (eLocked) {}
+            states.push({ item: items[i], hidden: hidden, locked: locked });
+            try {
+                items[i].hidden = false;
+                items[i].locked = false;
+                items[i].selected = true;
+                if (items[i].selected) { selected += 1; }
+            } catch (eSelect) {}
+        }
+
+        if (selected < 1) { throw new Error("Illustrator could not select the source artwork."); }
+        app.executeMenuCommand("copy");
+        sourceDoc.selection = null;
+        targetDoc.activate();
+        try { targetDoc.activeLayer = targetLayer; } catch (eActive) {}
+        app.executeMenuCommand("pasteInPlace");
+        var pasted = targetDoc.selection ? targetDoc.selection.length : 0;
+        targetDoc.selection = null;
+        if (pasted < 1) { throw new Error("Illustrator could not paste the source artwork."); }
+        return selected;
+    } finally {
+        try { sourceDoc.selection = null; } catch (eClear) {}
+        for (i = 0; i < states.length; i += 1) {
+            try {
+                states[i].item.locked = false;
+                states[i].item.hidden = states[i].hidden;
+                states[i].item.locked = states[i].locked;
+            } catch (eRestore) {}
+        }
+    }
+}
+
+// Create an unsaved laser document from the currently active Illustrator
+// document. Only CutContour vectors and black Register marks are copied. White
+// registration rings remain in the print document, whose black marks are hidden.
+function asp_createLaserDocument() {
+    var sourceDoc = null;
+    var targetDoc = null;
+    var layerStates = [];
+    try {
+        if (app.documents.length < 1) {
+            return asp_reply({ ok: false, error: "No Illustrator document is open." });
+        }
+        asp_ensureJSON();
+        sourceDoc = app.activeDocument;
+
+        var cutItems = asp_collectLaserItems(sourceDoc, "cut");
+        var registerItems = asp_collectLaserItems(sourceDoc, "register");
+        if (cutItems.length < 1) {
+            return asp_reply({
+                ok: false,
+                error: "No CutContour artwork was found. Apply the CutContour spot swatch or move the cut paths onto a layer named CutContour."
+            });
+        }
+        if (registerItems.length < 1) {
+            return asp_reply({
+                ok: false,
+                error: "No black Register marks were found. Add registration marks using Black dots only or White rings + black dots."
+            });
+        }
+
+        asp_makeLayersEditable(sourceDoc.layers, layerStates);
+
+        var firstRect = sourceDoc.artboards[0].artboardRect;
+        var width = Math.max(1, Math.abs(firstRect[2] - firstRect[0]));
+        var height = Math.max(1, Math.abs(firstRect[1] - firstRect[3]));
+        var colorSpace = DocumentColorSpace.CMYK;
+        try { colorSpace = sourceDoc.documentColorSpace; } catch (eColor) {}
+        targetDoc = app.documents.add(colorSpace, width, height);
+        targetDoc.artboards[0].artboardRect = firstRect;
+        targetDoc.artboards[0].name = String(sourceDoc.artboards[0].name);
+
+        var i;
+        for (i = 1; i < sourceDoc.artboards.length; i += 1) {
+            var targetArtboard = targetDoc.artboards.add(sourceDoc.artboards[i].artboardRect);
+            targetArtboard.name = String(sourceDoc.artboards[i].name);
+        }
+        try {
+            targetDoc.artboards.setActiveArtboardIndex(sourceDoc.artboards.getActiveArtboardIndex());
+        } catch (eActiveArtboard) {}
+
+        var cutLayer = targetDoc.layers[0];
+        cutLayer.name = "CutContour";
+        var registerLayer = targetDoc.layers.add();
+        registerLayer.name = "Register";
+
+        var registerCount = asp_copyItemsToLaserDocument(
+            sourceDoc, registerItems, targetDoc, registerLayer
+        );
+        var cutCount = asp_copyItemsToLaserDocument(
+            sourceDoc, cutItems, targetDoc, cutLayer
+        );
+
+        sourceDoc.activate();
+        var hiddenCount = 0;
+        for (i = 0; i < registerItems.length; i += 1) {
+            try {
+                var wasLocked = registerItems[i].locked;
+                registerItems[i].locked = false;
+                registerItems[i].hidden = true;
+                registerItems[i].locked = wasLocked;
+                hiddenCount += 1;
+            } catch (eHide) {}
+        }
+        asp_restoreLayerStates(layerStates);
+        layerStates = [];
+        var sourceRegisterLayer = asp_getLayerByName(sourceDoc, "Register");
+        if (sourceRegisterLayer) {
+            try { sourceRegisterLayer.visible = false; } catch (eHideLayer) {}
+        }
+        sourceDoc.selection = null;
+
+        targetDoc.activate();
+        try { registerLayer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eFront) {}
+        try { targetDoc.activeLayer = cutLayer; } catch (eTargetLayer) {}
+        targetDoc.selection = null;
+        try { app.redraw(); } catch (eRedraw) {}
+
+        return asp_reply({
+            ok: true,
+            sourceName: String(sourceDoc.name),
+            documentName: String(targetDoc.name),
+            artboards: targetDoc.artboards.length,
+            registerCount: registerCount,
+            cutCount: cutCount,
+            hiddenCount: hiddenCount
+        });
+    } catch (e) {
+        if (layerStates.length > 0) {
+            try { asp_restoreLayerStates(layerStates); } catch (eRestoreLayers) {}
+        }
+        if (targetDoc) {
+            try { targetDoc.close(SaveOptions.DONOTSAVECHANGES); } catch (eClose) {}
+        }
+        if (sourceDoc) {
+            try { sourceDoc.activate(); } catch (eActivate) {}
+        }
+        return asp_reply({ ok: false, error: e.toString() });
+    }
+}
+
 // Export each artboard as its own print-ready PDF (cropped to that artboard)
 // into a "<docname> - sheets" folder beside the document, for RasterLink
 // handoff. Non-destructive: after writing the PDFs it re-saves the working .ai
@@ -1889,9 +4349,10 @@ function asp_exportPerSheet() {
         var i;
         for (i = 0; i < n; i += 1) {
             var rawName = String(doc.artboards[i].name);
-            // Don't export Vectra's own generated artboards as sheets.
+            // Don't export JPlak's own generated artboards as sheets.
             if (rawName.indexOf(ASP_OVERLAY_ARTBOARD_NAME) === 0 ||
-                rawName.indexOf(ASP_PREVIEW_ARTBOARD_NAME) === 0) { continue; }
+                asp_isPreviewPrefix(rawName) ||
+                rawName.indexOf(ASP_SEP_PREFIX) === 0) { continue; }
             opts.artboardRange = String(i + 1);
             var abName = asp_sanitizeFilename(rawName);
             if (!abName) { abName = "Sheet-" + (i + 1); }
@@ -1960,103 +4421,287 @@ function asp_releaseAllClipMasks() {
     }
 }
 
-// Add registration marks to the ACTIVE artboard: 0.25" 100%-black circles
-// filled with a spot named "Register" (created/refreshed as C0 M0 Y0 K100),
-// one inset into each corner, plus a 2nd mark 2" right of the top-left one (so
-// orientation is unambiguous). Marks live on a "Register" layer; re-running
-// replaces only this artboard's marks. Reversible with Undo.
-function asp_addRegistrationMarks() {
+function asp_unionBounds(acc, b) {
+    if (!b || b.length < 4) { return acc; }
+    if (!acc) { return [b[0], b[1], b[2], b[3]]; }
+    if (b[0] < acc[0]) { acc[0] = b[0]; }
+    if (b[1] > acc[1]) { acc[1] = b[1]; }
+    if (b[2] > acc[2]) { acc[2] = b[2]; }
+    if (b[3] < acc[3]) { acc[3] = b[3]; }
+    return acc;
+}
+
+function asp_isGeneratedOrRegistrationItem(item) {
+    try {
+        var ln = String(item.layer.name);
+        if (ln === "Register" || asp_isPreviewName(ln) || ln === ASP_OVERLAY_LAYER_NAME ||
+            ln.indexOf(ASP_SEP_PREFIX) === 0) { return true; }
+    } catch (e1) {}
+    try {
+        var nm = String(item.name);
+        if (nm.indexOf("Register ") === 0 || nm.indexOf("Reg white") === 0) { return true; }
+    } catch (e2) {}
+    return false;
+}
+
+// Prefer the CutContour footprint. If no cut path exists, use all visible
+// production artwork intersecting the active artboard.
+function asp_registrationArtBounds(doc, artboardRect) {
+    var bounds = null;
+    var i;
+    for (i = 0; i < doc.pathItems.length; i += 1) {
+        var p = doc.pathItems[i];
+        if (asp_isGeneratedOrRegistrationItem(p) || !asp_itemIsCut(p)) { continue; }
+        try {
+            if (p.hidden || !asp_boundsTouchRect(p.visibleBounds, artboardRect)) { continue; }
+            bounds = asp_unionBounds(bounds, p.visibleBounds);
+        } catch (eP) {}
+    }
+    if (bounds) { return bounds; }
+
+    for (i = 0; i < doc.pageItems.length; i += 1) {
+        var it = doc.pageItems[i];
+        if (asp_isGeneratedOrRegistrationItem(it)) { continue; }
+        try {
+            if (it.hidden || !asp_boundsTouchRect(it.visibleBounds, artboardRect)) { continue; }
+            bounds = asp_unionBounds(bounds, it.visibleBounds);
+        } catch (eI) {}
+    }
+    return bounds;
+}
+
+function asp_evenPositions(start, end, maxGap) {
+    var span = Math.abs(end - start);
+    var intervals = Math.max(1, Math.ceil(span / maxGap));
+    var out = [];
+    var i;
+    for (i = 0; i <= intervals; i += 1) {
+        out.push(start + ((end - start) * i / intervals));
+    }
+    return out;
+}
+
+function asp_removeNamedRegistrationItems(layer) {
+    var i;
+    for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
+        try {
+            var n = String(layer.pageItems[i].name);
+            if (n.indexOf("Register ") === 0 || n.indexOf("Reg white") === 0) {
+                layer.pageItems[i].remove();
+            }
+        } catch (e) {}
+    }
+}
+
+function asp_duplicateRegistrationItems(sourceLayer, targetLayer, sourceRect, targetRect, prefix, selectionRect) {
+    if (!sourceLayer || !targetLayer) { return 0; }
+    selectionRect = selectionRect || sourceRect;
+    var dx = targetRect[0] - sourceRect[0];
+    var dy = targetRect[1] - sourceRect[1];
+    var count = 0;
+    var i;
+    for (i = 0; i < sourceLayer.pageItems.length; i += 1) {
+        var item = sourceLayer.pageItems[i];
+        try {
+            if (String(item.name).indexOf(prefix) !== 0 || !asp_centerInRect(item, selectionRect)) { continue; }
+            var dup = item.duplicate(targetLayer, ElementPlacement.PLACEATEND);
+            dup.translate(dx, dy);
+            count += 1;
+        } catch (eD) {}
+    }
+    return count;
+}
+
+// Put black Register dots on every generated print pass and the White rings on
+// the White pass. This keeps report thumbnails and L1-L4 exports
+// aligned even when registration marks are added after separation.
+function asp_syncRegistrationMarksToSeparations(doc, sourceRect, selectionRect) {
+    var registerLayer = asp_getLayerByName(doc, "Register");
+    var whiteLayer = asp_getLayerByName(doc, "White");
+    if (!registerLayer && !whiteLayer) { return 0; }
+    selectionRect = selectionRect || sourceRect;
+    var passes = asp_separationPasses(doc);
+    var total = 0;
+    var i;
+    for (i = 0; i < passes.length; i += 1) {
+        var pass = passes[i];
+        var targetLayer = asp_getLayerByName(doc, pass.name);
+        if (!targetLayer) { continue; }
+        asp_removeNamedRegistrationItems(targetLayer);
+        if (registerLayer) {
+            total += asp_duplicateRegistrationItems(registerLayer, targetLayer, sourceRect, pass.rect, "Register ", selectionRect);
+        }
+        if (pass.label === "White") {
+            total += asp_duplicateRegistrationItems(whiteLayer, targetLayer, sourceRect, pass.rect, "Reg white", selectionRect);
+        }
+
+        // Expand the pass artboard if a translated mark falls outside it.
+        var expanded = pass.rect.slice(0);
+        var j;
+        for (j = 0; j < targetLayer.pageItems.length; j += 1) {
+            try {
+                var nm = String(targetLayer.pageItems[j].name);
+                if (nm.indexOf("Register ") === 0 || nm.indexOf("Reg white") === 0) {
+                    expanded = asp_unionBounds(expanded, targetLayer.pageItems[j].visibleBounds);
+                }
+            } catch (eB) {}
+        }
+        doc.artboards[pass.artboardIndex].artboardRect = [
+            expanded[0] - 3, expanded[1] + 3, expanded[2] + 3, expanded[3] - 3
+        ];
+    }
+    return total;
+}
+
+function asp_createWhiteRegistrationRing(layer, cx, cy, outerD, innerD, fill, name) {
+    var ring = layer.compoundPathItems.add();
+    var outer = ring.pathItems.ellipse(cy + outerD / 2, cx - outerD / 2, outerD, outerD, false);
+    var inner = ring.pathItems.ellipse(cy + innerD / 2, cx - innerD / 2, innerD, innerD, true);
+    outer.stroked = false;
+    outer.filled = true;
+    outer.fillColor = fill;
+    inner.stroked = false;
+    inner.filled = true;
+    inner.fillColor = fill;
+    try { outer.evenodd = true; inner.evenodd = true; } catch (eRule) {}
+    ring.name = name;
+    return ring;
+}
+
+// Add registration marks around the ACTIVE artboard's artwork. The selected
+// mode creates 0.25" black dots, 0.5" White rings with matching 0.25" center
+// knockouts, or both. No gap between mark centers exceeds 12".
+function asp_addRegistrationMarks(mode) {
     try {
         if (app.documents.length < 1) {
             return asp_reply({ ok: false, error: "No Illustrator document is open." });
         }
         asp_ensureJSON();
         var doc = app.activeDocument;
+        mode = String(mode || "both").toLowerCase();
+        if (mode !== "white" && mode !== "black" && mode !== "both") { mode = "both"; }
+        var addWhite = mode === "white" || mode === "both";
+        var addBlack = mode === "black" || mode === "both";
 
-        // Register spot (100% black).
-        var spot = asp_findSpotByName(doc, "Register");
-        if (!spot) {
-            spot = doc.spots.add();
-            spot.name = "Register";
-            try { spot.colorType = ColorModel.SPOT; } catch (eT) {}
+        var spot = null;
+        if (addBlack) {
+            spot = asp_findSpotByName(doc, "Register");
+            if (!spot) {
+                spot = doc.spots.add();
+                spot.name = "Register";
+                try { spot.colorType = ColorModel.SPOT; } catch (eT) {}
+            }
+            spot.color = asp_makeCmyk(0, 0, 0, 100);
         }
-        spot.color = asp_makeCmyk(0, 0, 0, 100);
 
-        // Register layer (dots) + White layer (camera-readable backing on clear).
         var i;
-        var layer = asp_getOrCreateLayer(doc, "Register");
-        var whiteLayer = asp_getOrCreateLayer(doc, "White");
-        try { layer.visible = true; layer.locked = false; } catch (eL) {}
-        try { whiteLayer.visible = true; whiteLayer.locked = false; } catch (eW) {}
+        var layer = asp_getLayerByName(doc, "Register");
+        var whiteLayer = asp_getLayerByName(doc, "White");
+        if (addBlack && !layer) { layer = asp_getOrCreateLayer(doc, "Register"); }
+        if (addWhite && !whiteLayer) { whiteLayer = asp_getOrCreateLayer(doc, "White"); }
+        if (layer) { try { layer.visible = true; layer.locked = false; } catch (eL) {} }
+        if (whiteLayer) { try { whiteLayer.visible = true; whiteLayer.locked = false; } catch (eW) {} }
 
         // Active artboard bounds.
         var idx = doc.artboards.getActiveArtboardIndex();
         var r = doc.artboards[idx].artboardRect; // [L, T, R, B], y-up
-        var L = r[0], T = r[1], R = r[2], B = r[3];
+        var artBounds = asp_registrationArtBounds(doc, r);
+        if (!artBounds) {
+            return asp_reply({ ok: false, error: "No visible artwork or CutContour found on the active artboard." });
+        }
 
         // Clear existing marks on this artboard (dots + their white backings).
-        for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
-            try { if (asp_centerInRect(layer.pageItems[i], r)) { layer.pageItems[i].remove(); } } catch (eR) {}
+        if (layer) {
+            for (i = layer.pageItems.length - 1; i >= 0; i -= 1) {
+                try { if (asp_centerInRect(layer.pageItems[i], r)) { layer.pageItems[i].remove(); } } catch (eR) {}
+            }
         }
-        for (i = whiteLayer.pageItems.length - 1; i >= 0; i -= 1) {
-            try {
-                var wi = whiteLayer.pageItems[i];
-                if (String(wi.name).indexOf("Reg white") === 0 && asp_centerInRect(wi, r)) { wi.remove(); }
-            } catch (eRW) {}
+        if (whiteLayer) {
+            for (i = whiteLayer.pageItems.length - 1; i >= 0; i -= 1) {
+                try {
+                    var wi = whiteLayer.pageItems[i];
+                    if (String(wi.name).indexOf("Reg white") === 0 && asp_centerInRect(wi, r)) { wi.remove(); }
+                } catch (eRW) {}
+            }
         }
 
-        // Ensure the "White" spot exists (C10 M0 Y0 K0) and use it for the backings
-        // so Illustrator treats them as a spot color, not a process color.
-        var whiteSpot = asp_findSpotByName(doc, "White");
-        if (!whiteSpot) {
-            whiteSpot = doc.spots.add();
-            whiteSpot.name = "White";
-            try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST) {}
+        var whiteFill = null;
+        if (addWhite) {
+            var whiteSpot = asp_findSpotByName(doc, "White");
+            if (!whiteSpot) {
+                whiteSpot = doc.spots.add();
+                whiteSpot.name = "White";
+                try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST) {}
+            }
+            try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST2) {}
+            whiteSpot.color = asp_makeCmyk(10, 0, 0, 0);
+            whiteFill = new SpotColor();
+            whiteFill.spot = whiteSpot;
+            whiteFill.tint = 100;
         }
-        try { whiteSpot.colorType = ColorModel.SPOT; } catch (eST2) {}
-        whiteSpot.color = asp_makeCmyk(10, 0, 0, 0);
-        var whiteFill = new SpotColor();
-        whiteFill.spot = whiteSpot;
-        whiteFill.tint = 100;
 
-        var inset = 0.5 * 72;
+        var offset = 0.5 * 72;
+        var maxGap = 12 * 72;
         var d = 0.25 * 72;        // black dot diameter
-        var dW = 0.5 * 72;        // white backing diameter
-        var two = 2 * 72;
-        var centers = [
-            [L + inset, T - inset],         // top-left
-            [L + inset + two, T - inset],   // 2nd, 2" right of top-left
-            [R - inset, T - inset],         // top-right
-            [L + inset, B + inset],         // bottom-left
-            [R - inset, B + inset]          // bottom-right
-        ];
+        var dW = 0.5 * 72;        // white ring outer diameter
+        var outerL = artBounds[0] - offset;
+        var outerT = artBounds[1] + offset;
+        var outerR = artBounds[2] + offset;
+        var outerB = artBounds[3] - offset;
+        var xs = asp_evenPositions(outerL, outerR, maxGap);
+        var ys = asp_evenPositions(outerT, outerB, maxGap);
+        var centers = [];
+        for (i = 0; i < xs.length; i += 1) {
+            centers.push([xs[i], outerT]);
+            centers.push([xs[i], outerB]);
+        }
+        for (i = 1; i < ys.length - 1; i += 1) {
+            centers.push([outerL, ys[i]]);
+            centers.push([outerR, ys[i]]);
+        }
+
+        // Include the complete selected mark plus a small safety margin.
+        var edge = (addWhite ? dW : d) / 2 + 3;
+        var expandedSourceRect = [outerL - edge, outerT + edge, outerR + edge, outerB - edge];
+        doc.artboards[idx].artboardRect = expandedSourceRect;
 
         var j;
         for (j = 0; j < centers.length; j += 1) {
             var cx = centers[j][0];
             var cy = centers[j][1];
-            // White backing circle (on White layer, behind) — White spot color.
-            var wc = whiteLayer.pathItems.ellipse(cy + dW / 2, cx - dW / 2, dW, dW);
-            wc.stroked = false;
-            wc.filled = true;
-            wc.fillColor = whiteFill;
-            wc.name = "Reg white " + (j + 1);
-            // Black registration dot (on Register layer, in front).
-            var c = layer.pathItems.ellipse(cy + d / 2, cx - d / 2, d, d); // top, left, w, h
-            c.stroked = false;
-            c.filled = true;
-            var sc = new SpotColor();
-            sc.spot = spot;
-            sc.tint = 100;
-            c.fillColor = sc;
-            c.name = "Register " + (j + 1);
+            if (addWhite) {
+                asp_createWhiteRegistrationRing(
+                    whiteLayer, cx, cy, dW, d, whiteFill, "Reg white ring " + (j + 1)
+                );
+            }
+            if (addBlack) {
+                var c = layer.pathItems.ellipse(cy + d / 2, cx - d / 2, d, d);
+                c.stroked = false;
+                c.filled = true;
+                var sc = new SpotColor();
+                sc.spot = spot;
+                sc.tint = 100;
+                c.fillColor = sc;
+                c.name = "Register " + (j + 1);
+            }
         }
 
         // White plate behind, Register dots in front.
-        try { whiteLayer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eZW) {}
-        try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {}
+        if (whiteLayer) { try { whiteLayer.zOrder(ZOrderMethod.SENDTOBACK); } catch (eZW) {} }
+        if (layer) { try { layer.zOrder(ZOrderMethod.BRINGTOFRONT); } catch (eZ) {} }
+        var synced = asp_syncRegistrationMarksToSeparations(doc, r, expandedSourceRect);
 
-        return asp_reply({ ok: true, count: centers.length, artboard: idx + 1 });
+        return asp_reply({
+            ok: true,
+            count: centers.length,
+            mode: mode,
+            modeLabel: mode === "white" ? "white registration ring(s)" :
+                (mode === "black" ? "black registration dot(s)" : "white ring + black dot pair(s)"),
+            synced: synced,
+            artboard: idx + 1,
+            artWidthIn: Math.round(Math.abs(artBounds[2] - artBounds[0]) / 72 * 100) / 100,
+            artHeightIn: Math.round(Math.abs(artBounds[1] - artBounds[3]) / 72 * 100) / 100
+        });
     } catch (e) {
         return asp_reply({ ok: false, error: e.toString() });
     }
@@ -2234,7 +4879,7 @@ function asp_chooseSource(doc, requested) {
 }
 
 function asp_preparePreviewArtboard(doc) {
-    var existing = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+    var existing = asp_findPreviewArtboardIndex(doc);
     var baseRect = doc.artboards[0].artboardRect;
     var width = 720;
     var height = 520;
@@ -2242,6 +4887,7 @@ function asp_preparePreviewArtboard(doc) {
     var rect;
 
     if (existing >= 0) {
+        doc.artboards[existing].name = ASP_PREVIEW_ARTBOARD_NAME;
         return existing;
     }
 
@@ -2270,13 +4916,24 @@ function asp_findArtboardIndex(doc, name) {
     return -1;
 }
 
+function asp_findPreviewArtboardIndex(doc) {
+    var index = asp_findArtboardIndex(doc, ASP_PREVIEW_ARTBOARD_NAME);
+    if (index < 0) {
+        index = asp_findArtboardIndex(doc, ASP_LEGACY_PREVIEW_NAME);
+    }
+    return index;
+}
+
 function asp_preparePreviewLayer(doc) {
     var layer = asp_getLayerByName(doc, ASP_PREVIEW_LAYER_NAME);
+    if (!layer) {
+        layer = asp_getLayerByName(doc, ASP_LEGACY_PREVIEW_NAME);
+    }
 
     if (!layer) {
         layer = doc.layers.add();
-        layer.name = ASP_PREVIEW_LAYER_NAME;
     }
+    layer.name = ASP_PREVIEW_LAYER_NAME;
 
     layer.visible = true;
     layer.locked = false;
@@ -2342,7 +4999,7 @@ function asp_drawStackPreview(doc, targetLayer, artRect, stack, diagnostics, pre
     var depthDirX = flat ? 0 : Math.sin(angleRad);    // + = toward the right
     var depthDirY = flat ? 0 : -Math.sin(tiltRad);    // - = downward (Y is up in AI)
 
-    asp_addText(targetLayer, "Vectra Preview", artRect[0] + 30, artRect[1] - 28, 18, asp_rgb(236, 236, 236));
+    asp_addText(targetLayer, "JPlak Preview", artRect[0] + 30, artRect[1] - 28, 18, asp_rgb(236, 236, 236));
     asp_addText(targetLayer, stack.docName || doc.name, artRect[0] + 30, artRect[1] - 52, 10, asp_rgb(155, 155, 155));
     var viewLabel = flat ? "flat (2D)" : (mode + " " + angle + " deg, tilt " + tilt + " deg");
     asp_addText(targetLayer, "Source: " + (stack.source || "unknown") + " / Layers: " + layers.length + " / " + viewLabel, artRect[0] + 30, artRect[1] - 68, 10, asp_rgb(155, 155, 155));
@@ -2942,7 +5599,7 @@ function asp_isRenderableSourceItem(item) {
         if (!item || item.hidden || item.locked) {
             return false;
         }
-        if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) {
+        if (item.layer && asp_isPreviewName(item.layer.name)) {
             return false;
         }
         if (item.guides) {
@@ -3074,7 +5731,7 @@ function asp_collectCutlineLayerPaths(doc, sourceBounds, out) {
 
     for (i = 0; i < doc.layers.length; i += 1) {
         try {
-            if (doc.layers[i].name === ASP_PREVIEW_LAYER_NAME) {
+            if (asp_isPreviewName(doc.layers[i].name)) {
                 continue;
             }
             if (asp_isNamedSilhouette(doc.layers[i].name)) {
@@ -3638,7 +6295,7 @@ function asp_collectCutLengthPt(doc, layerData, sourceMode, cutKey) {
 function asp_accumCutLength(item, acc) {
     var tn = "";
     try { tn = item.typename; } catch (e) { return; }
-    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.layer && asp_isPreviewName(item.layer.name)) { return; } } catch (le) {}
     try { if (item.hidden) { return; } } catch (he) {}
 
     var k;
@@ -3833,7 +6490,7 @@ function asp_runPreflight(doc, stack, rowFounds, out) {
 // Report (informational, no enforcement) the bottom->top order of ink types
 // found on each sheet: Color (printed CMYK/art), White, Clear, Cut. Order is
 // the document stacking order (front-to-back walk, reversed). Lets the operator
-// eyeball the ink stack-up without Vectra asserting a fixed convention.
+// eyeball the ink stack-up without JPlak asserting a fixed convention.
 function asp_specialSpotLabel(name) {
     var nn = asp_normName(name);
     var i;
@@ -4337,7 +6994,7 @@ function asp_preflightScan(doc, layerData, sourceMode, cutKey) {
 function asp_preflightAccum(item, acc) {
     var tn = "";
     try { tn = item.typename; } catch (e) { return; }
-    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.layer && asp_isPreviewName(item.layer.name)) { return; } } catch (le) {}
     try { if (item.hidden) { return; } } catch (he) {}
 
     var k;
@@ -4478,7 +7135,7 @@ function asp_collectColorsFromItem(item, result) {
     var tn = "";
     try { tn = item.typename; } catch (e) { return; }
 
-    try { if (item.layer && item.layer.name === ASP_PREVIEW_LAYER_NAME) { return; } } catch (le) {}
+    try { if (item.layer && asp_isPreviewName(item.layer.name)) { return; } } catch (le) {}
     try { if (item.hidden || item.guides) { return; } } catch (he) {}
 
     var k;
@@ -4695,10 +7352,11 @@ function asp_scanArtboards(doc) {
         var artboard = doc.artboards[i];
         var rect = artboard.artboardRect;
         var name = artboard.name || ("Artboard " + String(i + 1));
-        // Skip Vectra's own generated artboards (alignment overlay, old preview)
+        // Skip JPlak's own generated artboards (alignment overlay, old preview)
         // so they're never counted as production sheets.
         if (String(name).indexOf(ASP_OVERLAY_ARTBOARD_NAME) === 0 ||
-            String(name).indexOf(ASP_PREVIEW_ARTBOARD_NAME) === 0) { continue; }
+            asp_isPreviewPrefix(name) ||
+            String(name).indexOf(ASP_SEP_PREFIX) === 0) { continue; }
         var hints = asp_parseNameHints(name);
 
         out.push(asp_makeLayer({
@@ -4740,8 +7398,9 @@ function asp_scanLayers(doc) {
         // Skip the generated preview layer (so re-scan doesn't treat it as a
         // sheet) and skip top-level guide layers that are themselves a
         // cutline/outline (they define shape, they are not their own sheet).
-        if (name === ASP_PREVIEW_LAYER_NAME || name === ASP_OVERLAY_LAYER_NAME ||
-            name === "Register" || name === "White" || asp_isNamedSilhouette(name)) {
+        if (asp_isPreviewName(name) || name === ASP_OVERLAY_LAYER_NAME ||
+            name === "Register" || name === "White" ||
+            String(name).indexOf(ASP_SEP_PREFIX) === 0 || asp_isNamedSilhouette(name)) {
             continue;
         }
 

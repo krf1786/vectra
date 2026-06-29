@@ -1,19 +1,19 @@
 @echo off
-REM install-windows.bat - install Vectra on Windows without a ZXP installer.
-REM Put this file in the SAME folder as vectra.zxp, then double-click it.
+REM install-windows.bat - install JPlak on Windows without a ZXP installer.
+REM Put this file in the SAME folder as jplak.zxp, then double-click it.
 REM No admin rights needed (per-user install + per-user registry).
 
 setlocal
 set "EXTID=com.durante.acrylic-stack-cep"
 set "DEST=%APPDATA%\Adobe\CEP\extensions\%EXTID%"
-set "ZXP=%~dp0vectra.zxp"
+set "ZXP=%~dp0jplak.zxp"
 
-echo Vectra - Windows install
+echo JPlak - Windows install
 echo.
 
 if not exist "%ZXP%" (
-  echo ERROR: vectra.zxp was not found next to this script.
-  echo Put install-windows.bat and vectra.zxp in the same folder.
+  echo ERROR: jplak.zxp was not found next to this script.
+  echo Put install-windows.bat and jplak.zxp in the same folder.
   pause
   exit /b 1
 )
@@ -28,7 +28,7 @@ if exist "%DEST%" rmdir /s /q "%DEST%"
 
 powershell -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('%ZXP%','%DEST%')"
 if errorlevel 1 (
-  echo ERROR: could not extract vectra.zxp.
+  echo ERROR: could not extract jplak.zxp.
   pause
   exit /b 1
 )
@@ -37,6 +37,6 @@ echo.
 echo Done.
 echo   1) Fully quit Illustrator if it is running.
 echo   2) Reopen Illustrator.
-echo   3) Window ^> Extensions ^> Vectra
+echo   3) Window ^> Extensions ^> JPlak
 echo.
 pause

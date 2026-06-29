@@ -4,6 +4,186 @@ Reverse chronological. Append at milestones. Do not prune.
 
 ---
 
+## 2026-06-27 - registration and laser-file workflow
+
+- Changed registration-mark spacing from a 6-inch to a 12-inch maximum gap.
+- Replaced solid White backing circles with 0.5-inch compound-path rings whose
+  0.25-inch center knockouts match the black Register dots.
+- Added registration modes for White rings only, black dots only, or both.
+- Added one-click CutContour and White layer setup.
+- Added active-document laser-file generation. The new open document preserves
+  the source artboards and contains only CutContour vectors and black Register
+  dots; the source document's black marks are hidden afterward.
+- Fixed a self-referential Illustrator layer traversal that could make laser
+  generation appear to hang, and recognize cut vectors by CutContour layer name
+  as well as by CutContour spot color.
+
+## 2026-06-15 - v0.42.0 expanded report recipe pages
+
+- The Mimaki report is no longer forced into two pages. It now creates stack
+  summary pages plus dedicated print-recipe pages when printed components need
+  more room.
+- Removed the tiny **PRINT FILE** thumbnails from printed-component recipe
+  rows. Recipe pages now show larger swatch lists and larger numbered object
+  maps, two L passes per page.
+- Printed components no longer show a small physical mockup on the stack
+  summary page; they point to their expanded recipe pages instead.
+
+## 2026-06-15 - v0.41.1 P4 report clipping fix
+
+- Increased the page-2 bottom margin and tightened inter-component spacing so a
+  fourth physical component remains fully visible in the two-page Mimaki report.
+- Kept normal cut-only card height for readability and moved cut-only assembly
+  notes up inside the card so the note text no longer rides the lower border.
+
+## 2026-06-15 - v0.41.0 used-swatch object maps
+
+- The Mimaki report now lists only colors found on visible, printable source
+  objects. Hidden layers, hidden objects, registration/cut artwork, paper-white
+  knockouts, and unused document swatches are excluded.
+- Ordinary process artwork is consolidated into one **4C CMYK artwork** entry
+  instead of listing every individual CMYK build.
+- Every L print row now shows the actual generated pass thumbnail, compact
+  visuals for the swatches used by that pass, and a numbered object map. Map
+  boxes use the same numbers as the swatch list to show which printed objects
+  belong to White, Clear, CMYK, or named material/finish swatches.
+- Pass thumbnails temporarily reveal their generated separation layer during
+  export and then restore the document state. Swatches and object locations are
+  read from the generated L pass layers, matching the files that will print and
+  avoiding a second full analysis of the original artwork.
+
+## 2026-06-15 - v0.40.0 JPlak rename
+
+- Renamed the user-facing extension, Illustrator menu entries, preflight panel,
+  report branding, preview artwork, installers, documentation, and package
+  filenames from **Vectra** to **JPlak**.
+- Kept the existing CEP extension IDs so this installs as an upgrade instead of
+  creating a duplicate panel.
+- Existing `Vectra Preview` layers and artboards remain recognized and are
+  renamed to `JPlak Preview` when the preview is regenerated.
+
+## 2026-06-14 - v0.39.2 visible report-section buttons
+
+- Shortened the report section tabs to compact direct buttons: **Job**,
+  **P1/P2/etc.**, and **L1/L2/etc.** This keeps every normal job section visible
+  across the top instead of collapsing the long names behind ScriptUI's tiny
+  overflow arrow.
+- Full physical-component names and print-pass names remain available as tab
+  tooltips, while dynamically added or removed P components still renumber.
+
+## 2026-06-14 - v0.39.1 report-dialog footer sizing
+
+- Removed the conflicting fixed dialog height from the Mimaki report prompt,
+  reduced the tab viewport slightly, and reserved footer height so **Cancel**
+  and **Generate Report** remain fully visible.
+
+## 2026-06-14 - v0.39.0 physical components and exploded assembly
+
+- Replaced the mixed C/L physical-stack model with explicit **P physical
+  components**. Each P tab represents one real piece and owns material,
+  thickness, color, quantity, visual, assembly notes, and stack order.
+- Every component has L1-L4 recipe checkboxes. No checked passes means cut-only;
+  checked passes are nested inside that component as its Mimaki print recipe.
+  One printed component containing all generated passes is created by default.
+- Page 1 now shows an exploded back-to-front component assembly beside the
+  finished piece. Page 2 lists only real P components and nests each component's
+  RasterLink recipe and detected ink keys inside it.
+- Legacy v0.38 job data remains report-compatible: old cut-only layers are
+  converted to P components and the old L passes are grouped into one printed
+  component.
+- Narrowed the CEP host range to Illustrator 2026 (`30.x`) only.
+
+## 2026-06-14 - v0.38.0 material-aware cut-layer previews
+
+- Cut-only report thumbnails now use the selected acrylic color as a material
+  treatment. Black, white, clear/frosted, smoke, mirror/silver, and common
+  colors each receive a distinct fill, outline, and thumbnail background.
+- Vector PDF artwork is recolored directly where possible. Raster JPG/PNG
+  visuals are multiplied over the selected material field so white backgrounds
+  inherit the acrylic color while black cut details remain visible.
+- Clear acrylic uses a checker/translucent cue, white uses a contrasting outline,
+  and mirror uses a silver highlight so these materials remain distinguishable
+  in the printed operator report.
+
+## 2026-06-14 - v0.37.1 persistent add-cut-layer control
+
+- Fixed the workflow where the original **Add cut-only acrylic layer** button
+  appeared to vanish after C1 opened.
+- Every C tab now has **Add another cut-only layer** beside its remove button.
+  Clicking it creates and opens the next C tab, allowing C1/C2/C3/etc. to be
+  entered continuously.
+
+## 2026-06-14 - v0.37.0 interleaved physical production stack
+
+- Added a **Stack position** dropdown to every cut-only acrylic tab. Choices are
+  generated from the actual L passes: behind L1, between each adjacent pair, or
+  in front of the final print layer.
+- Rebuilt Page 2 as one combined back-to-front stack. Cut-only pieces now appear
+  before, between, or after print rows exactly where selected instead of being
+  grouped separately above all print passes.
+- Multiple cut-only pieces may share a stack position; their C1/C2/etc. order is
+  preserved within that position. Older report data without a position remains
+  compatible and defaults behind L1.
+
+## 2026-06-14 - v0.36.0 cut-only visuals and controlled stock choices
+
+- Added an optional PDF/JPG/PNG/TIFF/PSD/AI visual picker to every cut-only
+  physical layer. Page 2 now places that visual in the corresponding C1/C2/etc.
+  production-stack card, with a clear fallback when no visual is supplied.
+- Replaced free-form thickness and acrylic-color fields in both cut-only and
+  printed-pass tabs with controlled dropdowns. Common shop values are included,
+  plus **Other / custom** for unusual stock.
+- Kept cut-only visuals independent of Illustrator layer naming. The actual
+  vector cut paths may still live in the Illustrator job, while the report can
+  use the clearest operator-facing reference file available.
+
+## 2026-06-12 — v0.35.0 cut-only physical acrylic layers
+
+- Added **Add cut-only acrylic layer** to the report Job tab. Each added piece
+  gets its own removable C1/C2/etc. tab with back-to-front stack order, part
+  name, material, thickness, acrylic color, quantity, and cut/assembly notes.
+- Page 2 is now a production stack: compact cut-only cards appear first and are
+  explicitly marked **CUT ONLY / NO PRINT**, followed by the existing generated
+  White/Clear/Color print passes.
+- The print-pass rows resize automatically to preserve the two-page report when
+  physical cut-only layers are present. Engraved/Romark processing is not
+  included yet.
+
+## 2026-06-12 — v0.34.0 two-page report with per-pass setup and supplied render
+
+- Rebuilt the Mimaki input dialog as a Job tab plus one tab per generated pass.
+  Each pass captures its own acrylic/material, thickness, acrylic color,
+  RasterLink preset, quality/passes, density, finish notes, and operator notes.
+- Added an optional supplied-render picker for PDF, JPG, PNG, TIFF, PSD, or AI.
+  Page 1 now presents the Vectra face simulation and supplied render side by
+  side, with compact job details below.
+- Collapsed the report to exactly two pages. Page 2 uses one horizontal row per
+  actual L1-L4 pass with the plate thumbnail, that pass's entered setup, and
+  source tags detected from the original artwork.
+- Added labeled swatch keys for visually similar finishes, including MGG
+  (Mirror gold gloss), MGM (Mirror gold Matt), and AG (Acrylic Gold).
+
+## 2026-06-12 — v0.33.0 Mimaki pass files, report, and distributed reg marks
+
+- Removed the redundant **Add L1/L2/L3** control. Separation now owns pass
+  creation and generates only the required White, Clear base, Color, and Clear
+  top artboards.
+- Replaced the fixed five-mark layout with 0.25" Register dots centered 0.5"
+  outside the CutContour/production-art bounds. Marks are distributed evenly on
+  all four sides so no gap exceeds 6"; the source and generated pass artboards
+  expand as needed. White spot backings are 0.5", and aligned marks are synced
+  to every generated pass.
+- Reworked layer-file export to isolate each actual generated pass into
+  `<base>~_L1.pdf` through `~_L4.pdf` as needed, in the default substrate-up
+  order White -> Clear base -> Color -> Clear top. Obsolete higher-numbered
+  output from a previous longer stack is removed on rerun.
+- Added a standalone **Generate Mimaki job report** workflow. A ScriptUI prompt
+  collects operator settings, then Illustrator writes a multi-page PDF beside
+  the source artwork with the simulated finished view, actual plate thumbnails,
+  material tags, print order, RIP details, and one checklist page per pass.
+- Generated `Sep:` content is excluded from normal scan, usage, nesting, and
+  generic per-sheet export paths.
+
 ## 2026-06-01 — v0.18.0 overprint check + artboard-size check
 
 - Overprint: asp_checkOverprints flags White/Clear fills and cut strokes that
